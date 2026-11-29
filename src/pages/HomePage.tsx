@@ -7,7 +7,7 @@ import { TRANSLATIONS } from '../lib/i18n';
 import { trackEvent } from '../lib/analytics';
 import { downloadCulturalDocument } from '../lib/pdfGenerator';
 import { LanguageCode, PageRoute, Product } from '../types/heritage';
-import { HeritageImage } from '../components/HeritageImage';
+import { HeritageImage, resolveAssetUrl } from '../components/HeritageImage';
 import {
   LakeLanaoMapSvg,
   LandapDivider,
@@ -118,7 +118,7 @@ export const HomePage: React.FC<HomePageProps> = ({
       {/* 1. FULL-SCREEN ROYAL PALACE HERO */}
       <section className="relative min-h-[82vh] flex items-center velvet-crimson-surface text-[#FBF4E4] overflow-hidden">
         <img
-          src="/src/assets/images/hero_royal_regalia_1795964812799.jpg"
+          src={resolveAssetUrl('/src/assets/images/hero_royal_regalia_1795964812799.jpg')}
           alt="Dignified Maranao princess in modest royal crimson velvet and gold landap regalia inside a candlelit carved palace hall"
           referrerPolicy="no-referrer"
           className="absolute inset-0 w-full h-full object-cover object-center opacity-55"

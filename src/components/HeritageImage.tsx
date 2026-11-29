@@ -11,6 +11,17 @@ interface HeritageImageProps {
   priority?: boolean;
 }
 
+export function resolveAssetUrl(path?: string): string | undefined {
+  if (!path) return undefined;
+  if (path.startsWith('http://') || path.startsWith('https://') || path.startsWith('data:')) {
+    return path;
+  }
+  const base = import.meta.env.BASE_URL || '/';
+  const normalizedBase = base.endsWith('/') ? base.slice(0, -1) : base;
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  return `${normalizedBase}${normalizedPath}`;
+}
+
 export const HeritageImage: React.FC<HeritageImageProps> = ({
   src,
   alt,
@@ -22,7 +33,8 @@ export const HeritageImage: React.FC<HeritageImageProps> = ({
 }) => {
   const [failed, setFailed] = useState(false);
 
-  const showSvgOnly = !src || failed;
+  const resolvedSrc = resolveAssetUrl(src);
+  const showSvgOnly = !resolvedSrc || failed;
 
   return (
     <div
@@ -30,7 +42,7 @@ export const HeritageImage: React.FC<HeritageImageProps> = ({
     >
       {!showSvgOnly ? (
         <img
-          src={src}
+          src={resolvedSrc}
           alt={alt}
           loading={priority ? 'eager' : 'lazy'}
           referrerPolicy="no-referrer"

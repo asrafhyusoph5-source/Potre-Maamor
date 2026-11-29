@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { CheckCircle2, Minus, Plus, ShieldCheck, ShoppingBag, Trash2, X } from 'lucide-react';
 import { CartItem, PageRoute } from '../types/heritage';
 import { trackEvent } from '../lib/analytics';
+import { resolveAssetUrl } from './HeritageImage';
 
 interface CartDrawerProps {
   open: boolean;
@@ -126,7 +127,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   {items.map((item, idx) => (
                     <li key={`${item.product.id}-${idx}`} className="py-4 flex gap-4">
                       <img
-                        src={item.product.image}
+                        src={resolveAssetUrl(item.product.image)}
                         alt={item.product.alt}
                         referrerPolicy="no-referrer"
                         className="w-20 h-20 object-cover rounded border border-[#D4A437]/35 shrink-0"
