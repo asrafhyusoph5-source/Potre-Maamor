@@ -1,0 +1,82 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Cinzel", "Cormorant Garamond", Georgia, serif;
+  --font-editorial: "Cormorant Garamond", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+
+  --color-royal-crimson: #8B0F1F;
+  --color-deep-maroon: #4A0A12;
+  --color-obsidian-maroon: #230408;
+  --color-antique-gold: #D4A437;
+  --color-candle-gold: #F2C96B;
+  --color-ivory-cream: #FBF4E4;
+  --color-ivory-warm: #F5EBD6;
+  --color-pearl-white: #F5F1EA;
+  --color-landap-teal: #1E7F74;
+  --color-landap-purple: #6B3FA0;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    font-family: var(--font-sans);
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .font-editorial {
+    font-family: var(--font-editorial);
+  }
+
+  /* Gold foil subtle shimmer text gradient for royal display accents */
+  .text-gold-foil {
+    background: linear-gradient(135deg, #D4A437 0%, #F2C96B 48%, #B8861E 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  /* Woven Landap geometric band utility */
+  .landap-band-bg {
+    background-image: repeating-linear-gradient(
+      90deg,
+      #8B0F1F 0px,
+      #8B0F1F 24px,
+      #D4A437 24px,
+      #D4A437 30px,
+      #1E7F74 30px,
+      #1E7F74 44px,
+      #F5F1EA 44px,
+      #F5F1EA 48px,
+      #6B3FA0 48px,
+      #6B3FA0 64px,
+      #D4A437 64px,
+      #D4A437 70px
+    );
+  }
+
+  /* Crimson velvet subtle radial texture */
+  .velvet-crimson-surface {
+    background: radial-gradient(circle at 25% 20%, rgba(139, 15, 31, 0.96) 0%, rgba(74, 10, 18, 0.99) 55%, #230408 100%);
+  }
+
+  /* Tabular numbers for pricing, timeline, and inventory */
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

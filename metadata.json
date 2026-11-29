@@ -1,0 +1,6 @@
+{
+  "name": "Potre Maamor",
+  "description": "Discover Maranao culture, history, okir art, and heritage attire from Lake Lanao. Wear the Heritage. Know the Story.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
