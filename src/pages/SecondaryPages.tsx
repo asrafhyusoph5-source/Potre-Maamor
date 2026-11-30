@@ -1,12 +1,22 @@
 import React, { useState } from 'react';
+import { addDoc, collection } from 'firebase/firestore';
 import { Calendar, Check, Mail, MessageCircle, ShieldCheck } from 'lucide-react';
+import { db } from '../firebase';
+import { useData } from '../contexts/DataContext';
+import { useToast } from '../contexts/ToastContext';
 import { PageRoute } from '../types/heritage';
 import { HeritageImage } from '../components/HeritageImage';
 import { OkirHeaderDivider } from '../components/OkirOrnaments';
 
+function safeExternalUrl(url?: string): string {
+  if (!url) return '#';
+  return /^https?:\/\//i.test(url.trim()) ? url.trim() : '#';
+}
+
 export const AboutPage: React.FC<{ onNavigate: (page: PageRoute, slug?: string) => void }> = ({
   onNavigate,
 }) => {
+  const { settings } = useData();
   return (
     <div className="bg-[#FBF4E4] dark:bg-[#230408] min-h-screen">
       <section className="bg-[#4A0A12] text-[#FBF4E4] px-4 sm:px-6 py-14 border-b border-[#D4A437]/30">
@@ -23,10 +33,10 @@ export const AboutPage: React.FC<{ onNavigate: (page: PageRoute, slug?: string) 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
           <div className="lg:col-span-6 space-y-4">
             <h2 className="font-display text-3xl text-[#2A070C] dark:text-[#FBF4E4]">
-              Why Education Leads and Commerce Follows
+              {settings.aboutStoryTitle}
             </h2>
             <p className="text-base text-[#3D1218]/90 dark:text-[#F5EBD6]/85 leading-relaxed">
-              Potre Maamor was founded by Maranao heritage storytellers and design stewards who noticed a painful gap: while Maranao fabrics, brassware, and motifs were admired from afar, the deeper meanings of <em>maratabat</em>, Islamic modesty, the <em>Pat a Pangampong</em>, and the <em>Darangen</em> were rarely taught alongside them.
+              {settings.aboutStoryBody}
             </p>
             <p className="text-base text-[#3D1218]/90 dark:text-[#F5EBD6]/85 leading-relaxed">
               So we inverted the usual brand model. Eighty percent of our space is devoted to open-access cultural education—chapters, glossary pronunciations, architectural diagrams, and elder interviews—so visitors encounter the People of Lake Lanao with clarity and dignity before ever viewing a price tag.
@@ -91,7 +101,14 @@ export const AboutPage: React.FC<{ onNavigate: (page: PageRoute, slug?: string) 
 };
 
 export const ContactPage: React.FC = () => {
+  const { settings } = useData();
+  const { showToast } = useToast();
   const [formType, setFormType] = useState<'general' | 'school'>('general');
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [organization, setOrganization] = useState('');
+  const [message, setMessage] = useState('');
+  const [sending, setSending] = useState(false);
   const [submitted, setSubmitted] = useState(false);
 
   const events = [
@@ -164,9 +181,30 @@ export const ContactPage: React.FC = () => {
             </div>
           ) : (
             <form
-              onSubmit={(e) => {
+              onSubmit={async (e) => {
                 e.preventDefault();
-                setSubmitted(true);
+                setSending(true);
+                try {
+                  await addDoc(collection(db, 'messages'), {
+                    name: name.trim(),
+                    email: email.trim(),
+                    organization: formType === 'school' ? organization.trim() : '',
+                    type: formType,
+                    message: message.trim(),
+                    read: false,
+                    createdAt: new Date().toISOString(),
+                  });
+                  setSubmitted(true);
+                  setName('');
+                  setEmail('');
+                  setOrganization('');
+                  setMessage('');
+                  showToast('Message sent to Potre Maamor stewardship desk.', 'success');
+                } catch {
+                  showToast('Unable to send message right now. Please try again.', 'error');
+                } finally {
+                  setSending(false);
+                }
               }}
               className="space-y-4"
             >
@@ -176,6 +214,8 @@ export const ContactPage: React.FC = () => {
                   <input
                     id="c-name"
                     required
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
                     placeholder="Full Name"
                     className="w-full px-3 py-2.5 rounded border border-[#D4A437]/45 bg-white dark:bg-[#1A0306] text-sm"
                   />
@@ -186,6 +226,8 @@ export const ContactPage: React.FC = () => {
                     id="c-email"
                     type="email"
                     required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
                     placeholder="you@example.com"
                     className="w-full px-3 py-2.5 rounded border border-[#D4A437]/45 bg-white dark:bg-[#1A0306] text-sm"
                   />
@@ -199,6 +241,8 @@ export const ContactPage: React.FC = () => {
                   <input
                     id="c-org"
                     required
+                    value={organization}
+                    onChange={(e) => setOrganization(e.target.value)}
                     placeholder="Institution name & preferred month"
                     className="w-full px-3 py-2.5 rounded border border-[#D4A437]/45 bg-white dark:bg-[#1A0306] text-sm"
                   />
@@ -214,6 +258,8 @@ export const ContactPage: React.FC = () => {
                   id="c-msg"
                   rows={4}
                   required
+                  value={message}
+                  onChange={(e) => setMessage(e.target.value)}
                   placeholder={
                     formType === 'school'
                       ? 'Share student age group, audience size, and preferred topics...'
@@ -224,9 +270,10 @@ export const ContactPage: React.FC = () => {
               </div>
               <button
                 type="submit"
-                className="px-6 py-3 rounded-md bg-[#8B0F1F] hover:bg-[#6E0B18] text-[#FBF4E4] text-sm font-semibold border border-[#D4A437] cursor-pointer"
+                disabled={sending}
+                className="px-6 py-3 rounded-md bg-[#8B0F1F] hover:bg-[#6E0B18] disabled:opacity-60 text-[#FBF4E4] text-sm font-semibold border border-[#D4A437] cursor-pointer"
               >
-                Send Message
+                {sending ? 'Sending...' : 'Send Message'}
               </button>
             </form>
           )}
@@ -240,22 +287,20 @@ export const ContactPage: React.FC = () => {
             </p>
             <div className="space-y-2.5">
               <a
-                href="mailto:salaam@potremaamor.ph"
+                href={`mailto:${settings.contactEmail}`}
                 className="flex items-center gap-2.5 px-4 py-2.5 rounded-md bg-[#2B060B] border border-[#D4A437]/35 text-xs font-medium hover:border-[#D4A437]"
               >
                 <Mail className="w-4 h-4 text-[#F2C96B]" />
-                <span>salaam@potremaamor.ph</span>
+                <span>{settings.contactEmail}</span>
               </a>
               <a
-                href="#whatsapp-community"
-                onClick={(e) => {
-                  e.preventDefault();
-                  setSubmitted(true);
-                }}
+                href={safeExternalUrl(settings.whatsappUrl)}
+                target="_blank"
+                rel="noopener noreferrer"
                 className="flex items-center gap-2.5 px-4 py-2.5 rounded-md bg-[#2B060B] border border-[#D4A437]/35 text-xs font-medium hover:border-[#D4A437]"
               >
                 <MessageCircle className="w-4 h-4 text-[#F2C96B]" />
-                <span>WhatsApp &amp; Messenger Concierge</span>
+                <span>WhatsApp &amp; Messenger Concierge ({settings.contactPhone})</span>
               </a>
             </div>
           </div>
@@ -282,6 +327,7 @@ export const ContactPage: React.FC = () => {
 };
 
 export const LegalPage: React.FC = () => {
+  const { settings } = useData();
   const [tab, setTab] = useState<'cultural' | 'shipping' | 'returns' | 'privacy' | 'terms'>('cultural');
 
   const tabs = [
@@ -304,15 +350,14 @@ export const LegalPage: React.FC = () => {
     shipping: {
       title: 'Shipping & Artisan Dispatch',
       paragraphs: [
-        'Complimentary courier shipping applies automatically across the Philippines for orders of ₱3,500 or above. Standard domestic delivery for orders under ₱3,500 is a flat ₱180.',
+        `Complimentary courier shipping applies automatically across the Philippines for orders of ₱${(settings.freeShippingThreshold || 3500).toLocaleString()} or above. Standard domestic delivery for orders under ₱${(settings.freeShippingThreshold || 3500).toLocaleString()} is a flat ₱${settings.shippingFee ?? 180}.`,
         'In-stock pieces dispatch within 2–4 business days; hand-loomed custom landap or Tugaya inlaid brass commissions may require 10–18 days, communicated transparently prior to dispatch.',
       ],
     },
     returns: {
       title: 'Returns & Exchanges',
       paragraphs: [
-        'Unused, unworn textiles and home pieces in original condition may be exchanged or returned within 14 days of delivery.',
-        'For hygiene and purity reasons, opened alcohol-free attar flacons and unwrapped botanical soaps cannot be returned unless damaged in transit, in which case we replace them promptly at zero cost.',
+        settings.returnPolicyText,
       ],
     },
     privacy: {

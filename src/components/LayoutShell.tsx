@@ -1,7 +1,10 @@
-import React, { useState } from 'react';
-import { Menu, Moon, ShoppingBag, Sun, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { ChevronDown, LogIn, LogOut, Menu, Moon, Package, Settings, Shield, ShoppingBag, Sun, User, Heart, X } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
 import { LanguageCode, PageRoute } from '../types/heritage';
 import { TRANSLATIONS } from '../lib/i18n';
+import { useAuth } from '../contexts/AuthContext';
+import { useData } from '../contexts/DataContext';
 import { LandapDivider } from './OkirOrnaments';
 
 interface LayoutShellProps {
@@ -29,7 +32,24 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({
 }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [bannerDismissed, setBannerDismissed] = useState(false);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const dropdownRef = useRef<HTMLDivElement>(null);
+
+  const { user, profile, isAdmin, openAuthModal, logout, wishlist } = useAuth();
+  const { settings } = useData();
+  const routerNavigate = useNavigate();
+
   const t = TRANSLATIONS[language];
+
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
+        setAccountMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, []);
 
   const navItems: Array<{ route: PageRoute; label: string }> = [
     { route: 'culture', label: t.nav.culture },
@@ -41,8 +61,21 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({
 
   const handleNav = (route: PageRoute, slug?: string) => {
     setMobileMenuOpen(false);
+    setAccountMenuOpen(false);
     onNavigate(route, slug);
   };
+
+  const handleLogout = async () => {
+    setAccountMenuOpen(false);
+    setMobileMenuOpen(false);
+    await logout();
+    routerNavigate('/');
+  };
+
+  const announcementCopy =
+    language === 'en' && settings.announcementText
+      ? settings.announcementText
+      : t.announcement;
 
   return (
     <div className="min-h-screen flex flex-col bg-[#FBF4E4] text-[#2A070C] dark:bg-[#230408] dark:text-[#F5F1EA] transition-colors duration-200">
@@ -50,7 +83,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({
       {!bannerDismissed && (
         <div className="bg-[#4A0A12] text-[#FBF4E4] border-b border-[#D4A437]/30 px-4 py-1.5 text-xs">
           <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
-            <p className="text-[#F5EBD6]/95 truncate max-w-xl">{t.announcement}</p>
+            <p className="text-[#F5EBD6]/95 truncate max-w-xl">{announcementCopy}</p>
             <div className="flex items-center gap-3 shrink-0">
               {/* Language Switcher */}
               <div className="flex items-center gap-1 border border-[#D4A437]/40 rounded px-1.5 py-0.5" role="group" aria-label="Language selection">
@@ -94,12 +127,19 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({
         </div>
       )}
 
-      {/* Strict 3-Zone Sticky Header */}
+      {/* Optional Maintenance Banner */}
+      {settings.maintenanceMode && !isAdmin && (
+        <div className="bg-[#8B0F1F] text-[#FBF4E4] text-center text-xs py-2 px-4 border-b border-[#D4A437]/40">
+          Scheduled maintenance notice: browsing remains open while checkout fulfillment is temporarily paused.
+        </div>
+      )}
+
+      {/* 3-Zone Sticky Header */}
       <header className="sticky top-0 z-40 h-16 bg-[#FBF4E4]/95 dark:bg-[#230408]/95 backdrop-blur-md border-b border-[#D4A437]/35">
         <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-8">
           {/* Zone 1: Single-line Wordmark */}
           <a
-            href="#home"
+            href="#/"
             onClick={(e) => {
               e.preventDefault();
               handleNav('home');
@@ -116,7 +156,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({
               return (
                 <a
                   key={item.route}
-                  href={`#${item.route}`}
+                  href={`#/${item.route}`}
                   onClick={(e) => {
                     e.preventDefault();
                     handleNav(item.route);
@@ -133,19 +173,120 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({
             })}
           </nav>
 
-          {/* Zone 3: Primary Action (Heritage Bag) + Mobile Drawer Button */}
-          <div className="flex items-center gap-3 shrink-0">
+          {/* Zone 3: Bag + Single Header Login / Account Dropdown + Mobile Menu */}
+          <div className="flex items-center gap-2.5 shrink-0">
             <button
               type="button"
               onClick={onOpenCart}
               aria-label={`Open shopping bag with ${cartCount} items`}
-              className="inline-flex items-center gap-2 px-4 py-2 min-h-[40px] rounded-md bg-[#8B0F1F] hover:bg-[#6E0B18] text-[#FBF4E4] border border-[#D4A437]/60 text-xs font-semibold tracking-wide transition-colors duration-150 cursor-pointer whitespace-nowrap shrink-0 tabular-nums focus-visible:outline-2 focus-visible:outline-[#D4A437]"
+              className="inline-flex items-center gap-2 px-3.5 py-2 min-h-[40px] rounded-md bg-[#8B0F1F] hover:bg-[#6E0B18] text-[#FBF4E4] border border-[#D4A437]/60 text-xs font-semibold tracking-wide transition-colors duration-150 cursor-pointer whitespace-nowrap shrink-0 tabular-nums focus-visible:outline-2 focus-visible:outline-[#D4A437]"
             >
               <ShoppingBag className="w-4 h-4 text-[#F2C96B]" />
               <span>
                 {t.nav.bag} ({cartCount})
               </span>
             </button>
+
+            {/* Single Header Log in / Account Dropdown */}
+            {!user || !profile ? (
+              <button
+                type="button"
+                onClick={() => openAuthModal('login', null)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-md border border-[#D4A437]/65 text-[#8B0F1F] dark:text-[#F2C96B] hover:bg-[#8B0F1F]/10 text-xs font-semibold tracking-wide transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <LogIn className="w-3.5 h-3.5" />
+                <span>Log in</span>
+              </button>
+            ) : (
+              <div className="relative" ref={dropdownRef}>
+                <button
+                  type="button"
+                  onClick={() => setAccountMenuOpen((v) => !v)}
+                  aria-expanded={accountMenuOpen}
+                  aria-haspopup="menu"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-md border border-[#D4A437]/65 bg-[#F5EBD6] dark:bg-[#3A080F] text-[#2A070C] dark:text-[#F2C96B] text-xs font-semibold tracking-wide cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <User className="w-3.5 h-3.5 text-[#8B0F1F] dark:text-[#F2C96B]" />
+                  <span className="max-w-[90px] truncate">{profile.name.split(' ')[0] || 'Account'}</span>
+                  <ChevronDown className="w-3.5 h-3.5" />
+                </button>
+
+                {accountMenuOpen && (
+                  <div
+                    role="menu"
+                    className="absolute right-0 mt-2 w-52 rounded-lg border border-[#D4A437]/50 bg-[#FBF4E4] dark:bg-[#2A070C] text-[#2A070C] dark:text-[#F5F1EA] shadow-xl py-1.5 z-50"
+                  >
+                    <div className="px-3.5 py-2 border-b border-[#D4A437]/25">
+                      <p className="text-xs font-semibold truncate">{profile.name}</p>
+                      <p className="text-[11px] text-[#5C3A3F] dark:text-[#F5EBD6]/70 truncate">{profile.email}</p>
+                    </div>
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setAccountMenuOpen(false);
+                          routerNavigate('/admin');
+                        }}
+                        className="w-full flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-[#8B0F1F] dark:text-[#F2C96B] hover:bg-[#8B0F1F]/10 cursor-pointer"
+                      >
+                        <Shield className="w-3.5 h-3.5" />
+                        <span>Admin Dashboard</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setAccountMenuOpen(false);
+                        routerNavigate('/account');
+                      }}
+                      className="w-full flex items-center gap-2 px-3.5 py-2 text-xs hover:bg-[#8B0F1F]/10 cursor-pointer"
+                    >
+                      <Settings className="w-3.5 h-3.5 text-[#8B0F1F] dark:text-[#F2C96B]" />
+                      <span>My Account</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setAccountMenuOpen(false);
+                        routerNavigate('/orders');
+                      }}
+                      className="w-full flex items-center gap-2 px-3.5 py-2 text-xs hover:bg-[#8B0F1F]/10 cursor-pointer"
+                    >
+                      <Package className="w-3.5 h-3.5 text-[#8B0F1F] dark:text-[#F2C96B]" />
+                      <span>My Orders</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setAccountMenuOpen(false);
+                        routerNavigate('/wishlist');
+                      }}
+                      className="w-full flex items-center justify-between px-3.5 py-2 text-xs hover:bg-[#8B0F1F]/10 cursor-pointer"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <Heart className="w-3.5 h-3.5 text-[#8B0F1F] dark:text-[#F2C96B]" />
+                        <span>Wishlist</span>
+                      </span>
+                      <span className="tabular-nums text-[11px] opacity-75">{wishlist.length}</span>
+                    </button>
+                    <div className="my-1 border-t border-[#D4A437]/25" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={handleLogout}
+                      className="w-full flex items-center gap-2 px-3.5 py-2 text-xs text-[#8B0F1F] dark:text-[#F2C96B] hover:bg-[#8B0F1F]/10 cursor-pointer"
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                      <span>Log out</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
 
             <button
               type="button"

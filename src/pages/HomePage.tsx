@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
+import { addDoc, collection } from 'firebase/firestore';
 import { motion } from 'motion/react';
 import { ArrowLeft, ArrowRight, BookOpen, Check, Download, Sparkles } from 'lucide-react';
-import { CULTURE_ARTICLES } from '../data/articles';
-import { PRODUCTS } from '../data/products';
+import { db } from '../firebase';
+import { useData } from '../contexts/DataContext';
+import { useToast } from '../contexts/ToastContext';
 import { TRANSLATIONS } from '../lib/i18n';
 import { trackEvent } from '../lib/analytics';
 import { downloadCulturalDocument } from '../lib/pdfGenerator';
@@ -31,12 +33,15 @@ export const HomePage: React.FC<HomePageProps> = ({
   onOpenProduct,
   onQuickAdd,
 }) => {
+  const { chapters, products, settings } = useData();
+  const { showToast } = useToast();
   const t = TRANSLATIONS[language];
   const [activeDomain, setActiveDomain] = useState('Bayabao');
   const [carouselIndex, setCarouselIndex] = useState(0);
   const [symbolTab, setSymbolTab] = useState<'sarimanok' | 'malong' | 'okir'>('sarimanok');
   const [newsletterEmail, setNewsletterEmail] = useState('');
   const [newsletterJoined, setNewsletterJoined] = useState(false);
+  const [newsletterSaving, setNewsletterSaving] = useState(false);
 
   const domainDetails: Record<string, string> = {
     Baloi: 'Baloi stands at the northern highland gateway toward Iligan Bay—historically bridging coastal trade with Lake Lanao communities.',
@@ -78,8 +83,10 @@ export const HomePage: React.FC<HomePageProps> = ({
     },
   };
 
-  const featuredCollection = [PRODUCTS[0], PRODUCTS[5], PRODUCTS[10], PRODUCTS[18]];
-  const featuredArticle = CULTURE_ARTICLES[2]; // Traditional Clothing & Landap
+  const featuredMatches = products.filter((p) => p.featured);
+  const featuredCollection = (featuredMatches.length >= 4 ? featuredMatches : products).slice(0, 4);
+  const featuredArticle =
+    chapters.find((c) => c.slug === 'traditional-clothing') || chapters[2] || chapters[0];
 
   const visibleHighlights = [
     highlights[carouselIndex % highlights.length],
@@ -105,20 +112,38 @@ export const HomePage: React.FC<HomePageProps> = ({
     ]);
   };
 
-  const handleNewsletterSubmit = (e: React.FormEvent) => {
+  const handleNewsletterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newsletterEmail.trim()) return;
-    trackEvent('newsletter_signup', { location: 'home' });
-    setNewsletterJoined(true);
-    setNewsletterEmail('');
+    const cleanEmail = newsletterEmail.trim();
+    if (!cleanEmail) return;
+    setNewsletterSaving(true);
+    try {
+      await addDoc(collection(db, 'newsletter'), {
+        email: cleanEmail,
+        source: 'home',
+        createdAt: new Date().toISOString(),
+      });
+      trackEvent('newsletter_signup', { location: 'home' });
+      setNewsletterJoined(true);
+      setNewsletterEmail('');
+      showToast('Shukran! You are subscribed to weekly Maranao stories.', 'success');
+    } catch {
+      showToast('Unable to subscribe right now. Please try again.', 'error');
+    } finally {
+      setNewsletterSaving(false);
+    }
   };
+
+  const heroHeadline = language === 'en' && settings.heroHeadline ? settings.heroHeadline : t.hero.headline;
+  const heroSubline = language === 'en' && settings.heroSubtext ? settings.heroSubtext : t.hero.subline;
+  const heroBg = settings.heroImageUrl || '/src/assets/images/hero_royal_regalia_1795964812799.jpg';
 
   return (
     <div>
       {/* 1. FULL-SCREEN ROYAL PALACE HERO */}
       <section className="relative min-h-[82vh] flex items-center velvet-crimson-surface text-[#FBF4E4] overflow-hidden">
         <img
-          src={resolveAssetUrl('/src/assets/images/hero_royal_regalia_1795964812799.jpg')}
+          src={resolveAssetUrl(heroBg)}
           alt="Dignified Maranao princess in modest royal crimson velvet and gold landap regalia inside a candlelit carved palace hall"
           referrerPolicy="no-referrer"
           className="absolute inset-0 w-full h-full object-cover object-center opacity-55"
@@ -139,13 +164,13 @@ export const HomePage: React.FC<HomePageProps> = ({
               {t.hero.kicker}
             </p>
             <h1 className="font-display text-4xl sm:text-5xl lg:text-6xl font-semibold leading-[1.12] text-[#FBF4E4] text-balance">
-              {t.hero.headline}
+              {heroHeadline}
             </h1>
             <p className="font-editorial italic text-xl sm:text-2xl text-[#F2C96B]">
               &ldquo;Wear the Heritage. Know the Story.&rdquo;
             </p>
             <p className="text-base sm:text-lg text-[#F5EBD6]/90 leading-relaxed max-w-xl">
-              {t.hero.subline}
+              {heroSubline}
             </p>
 
             <div className="flex flex-wrap items-center gap-4 pt-2">
@@ -289,6 +314,7 @@ export const HomePage: React.FC<HomePageProps> = ({
       <section className="py-16 sm:py-20 px-4 sm:px-6 bg-[#FBF4E4] dark:bg-[#230408]">
         <div className="max-w-7xl mx-auto space-y-16">
           {/* Featured Story */}
+          {featuredArticle && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch rounded-xl overflow-hidden border border-[#D4A437]/40 bg-[#F5EBD6] dark:bg-[#33060C]">
             <div className="lg:col-span-6">
               <HeritageImage
@@ -324,6 +350,7 @@ export const HomePage: React.FC<HomePageProps> = ({
               </div>
             </div>
           </div>
+          )}
 
           {/* Interactive Symbol of the Day */}
           <div className="rounded-xl border border-[#D4A437]/45 bg-[#4A0A12] text-[#FBF4E4] p-8 sm:p-10">
@@ -390,7 +417,7 @@ export const HomePage: React.FC<HomePageProps> = ({
               onClick={() => onNavigate('shop')}
               className="inline-flex items-center gap-2 text-sm font-semibold text-[#8B0F1F] dark:text-[#F2C96B] hover:underline cursor-pointer"
             >
-              <span>View all 20 heritage pieces</span>
+              <span>View all {products.length} heritage pieces</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>
@@ -483,9 +510,10 @@ export const HomePage: React.FC<HomePageProps> = ({
                 />
                 <button
                   type="submit"
-                  className="px-6 py-3 rounded-md bg-[#D4A437] hover:bg-[#F2C96B] text-[#2A070C] font-semibold text-sm whitespace-nowrap cursor-pointer"
+                  disabled={newsletterSaving}
+                  className="px-6 py-3 rounded-md bg-[#D4A437] hover:bg-[#F2C96B] disabled:opacity-60 text-[#2A070C] font-semibold text-sm whitespace-nowrap cursor-pointer"
                 >
-                  Subscribe
+                  {newsletterSaving ? 'Joining...' : 'Subscribe'}
                 </button>
               </form>
             )}

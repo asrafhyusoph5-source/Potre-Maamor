@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { BookOpen, Check, Copy, Download, RotateCcw, Search, Volume2 } from 'lucide-react';
-import { GLOSSARY_TERMS } from '../data/glossary';
+import { useData } from '../contexts/DataContext';
 import { EDUCATOR_PACKS, QUIZ_QUESTIONS } from '../data/quizAndGallery';
 import { trackEvent } from '../lib/analytics';
 import { downloadCulturalDocument } from '../lib/pdfGenerator';
@@ -12,6 +12,7 @@ interface LearnPageProps {
 }
 
 export const LearnPage: React.FC<LearnPageProps> = ({ onNavigate }) => {
+  const { glossary } = useData();
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('All');
   const [letterFilter, setLetterFilter] = useState<string>('All');
@@ -27,7 +28,7 @@ export const LearnPage: React.FC<LearnPageProps> = ({ onNavigate }) => {
   const letters = ['All', 'A', 'B', 'D', 'G', 'K', 'L', 'M', 'N', 'O', 'P', 'T'];
 
   const filteredTerms = useMemo(() => {
-    return GLOSSARY_TERMS.filter((term) => {
+    return glossary.filter((term) => {
       const matchesCat = categoryFilter === 'All' || term.category === categoryFilter;
       const matchesLetter = letterFilter === 'All' || term.term.toUpperCase().startsWith(letterFilter);
       const q = searchQuery.trim().toLowerCase();
@@ -38,7 +39,7 @@ export const LearnPage: React.FC<LearnPageProps> = ({ onNavigate }) => {
         term.culturalContext.toLowerCase().includes(q);
       return matchesCat && matchesLetter && matchesQuery;
     });
-  }, [categoryFilter, letterFilter, searchQuery]);
+  }, [categoryFilter, glossary, letterFilter, searchQuery]);
 
   const speakTerm = (word: string) => {
     if ('speechSynthesis' in window) {
@@ -136,7 +137,7 @@ export const LearnPage: React.FC<LearnPageProps> = ({ onNavigate }) => {
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
             <div>
               <p className="text-xs uppercase tracking-widest text-[#8B0F1F] dark:text-[#F2C96B] font-semibold">
-                24 Essential Words
+                {glossary.length} Essential Words
               </p>
               <h2 id="glossary-heading" className="font-display text-3xl text-[#2A070C] dark:text-[#FBF4E4] mt-1">
                 Searchable Maranao Glossary

@@ -3,23 +3,67 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useEffect, useState } from 'react';
-import { CULTURE_ARTICLES } from './data/articles';
+import React, { useEffect, useState } from 'react';
+import { Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { AuthProvider, useAuth } from './contexts/AuthContext';
+import { DataProvider, useData } from './contexts/DataContext';
+import { ToastProvider } from './contexts/ToastContext';
 import { trackEvent, updateSeoMeta } from './lib/analytics';
 import { CartItem, LanguageCode, PageRoute, Product } from './types/heritage';
 import { LayoutShell } from './components/LayoutShell';
 import { CartDrawer } from './components/CartDrawer';
 import { ProductDetailModal } from './components/ProductDetailModal';
+import { AuthModal } from './components/auth/AuthModal';
+import { ProtectedAdminRoute, ProtectedCustomerRoute } from './components/auth/ProtectedRoute';
 import { HomePage } from './pages/HomePage';
 import { CultureHubPage } from './pages/CultureHubPage';
 import { LearnPage } from './pages/LearnPage';
 import { GalleryPage } from './pages/GalleryPage';
 import { ShopPage } from './pages/ShopPage';
 import { AboutPage, ContactPage, LegalPage } from './pages/SecondaryPages';
+import { MyAccountPage, MyOrdersPage, WishlistPage } from './pages/AccountPage';
+import { OrderConfirmationPage } from './pages/OrderConfirmationPage';
+import { AdminPage } from './pages/AdminPage';
 
-export default function App() {
-  const [currentPage, setCurrentPage] = useState<PageRoute>('home');
-  const [cultureSlug, setCultureSlug] = useState<string>(CULTURE_ARTICLES[0].slug);
+function getPageRouteFromPath(pathname: string): PageRoute {
+  if (pathname.startsWith('/culture')) return 'culture';
+  if (pathname.startsWith('/learn')) return 'learn';
+  if (pathname.startsWith('/gallery')) return 'gallery';
+  if (pathname.startsWith('/shop')) return 'shop';
+  if (pathname.startsWith('/about')) return 'about';
+  if (pathname.startsWith('/contact')) return 'contact';
+  if (pathname.startsWith('/legal')) return 'legal';
+  if (pathname.startsWith('/account')) return 'account';
+  if (pathname.startsWith('/orders') || pathname.startsWith('/order-confirmation')) return 'orders';
+  if (pathname.startsWith('/wishlist')) return 'wishlist';
+  if (pathname.startsWith('/admin')) return 'admin';
+  return 'home';
+}
+
+const CultureHubRoute: React.FC<{
+  onNavigate: (page: PageRoute, slug?: string) => void;
+  onOpenProduct: (product: Product) => void;
+}> = ({ onNavigate, onOpenProduct }) => {
+  const { slug } = useParams<{ slug?: string }>();
+  const navigate = useNavigate();
+  return (
+    <CultureHubPage
+      selectedSlug={slug}
+      onSelectSlug={(nextSlug) => navigate(`/culture/${nextSlug}`)}
+      onNavigate={onNavigate}
+      onOpenProduct={onOpenProduct}
+    />
+  );
+};
+
+const AppShellContent: React.FC = () => {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const { wishlist, toggleWishlist } = useAuth();
+  const { chapters } = useData();
+
+  const currentPage = getPageRouteFromPath(location.pathname);
+
   const [language, setLanguage] = useState<LanguageCode>('en');
   const [isDark, setIsDark] = useState<boolean>(false);
 
@@ -31,19 +75,10 @@ export default function App() {
       return [];
     }
   });
-  const [wishlist, setWishlist] = useState<string[]>(() => {
-    try {
-      const saved = localStorage.getItem('potre_maamor_wishlist');
-      return saved ? (JSON.parse(saved) as string[]) : [];
-    } catch {
-      return [];
-    }
-  });
 
   const [cartOpen, setCartOpen] = useState(false);
   const [activeProduct, setActiveProduct] = useState<Product | null>(null);
 
-  // Sync dark class on <html>
   useEffect(() => {
     const root = document.documentElement;
     if (isDark) {
@@ -53,7 +88,6 @@ export default function App() {
     }
   }, [isDark]);
 
-  // Persist cart & wishlist
   useEffect(() => {
     try {
       localStorage.setItem('potre_maamor_cart', JSON.stringify(cart));
@@ -63,82 +97,85 @@ export default function App() {
   }, [cart]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem('potre_maamor_wishlist', JSON.stringify(wishlist));
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [wishlist]);
-
-  // Update page SEO & JSON-LD structured data on route change
-  useEffect(() => {
-    if (currentPage === 'home') {
+    const path = location.pathname;
+    if (path === '/') {
       updateSeoMeta({
         title: 'Potre Maamor — Discover Maranao Culture & Artisan Heritage',
         description:
           'Wear the Heritage. Know the Story. Explore Lake Lanao history, okir artistry, malong weaving, torogan architecture, and Maranao artisan creations.',
       });
-    } else if (currentPage === 'culture') {
-      const article = CULTURE_ARTICLES.find((a) => a.slug === cultureSlug) || CULTURE_ARTICLES[0];
-      updateSeoMeta({
-        title: `${article.title} — Potre Maamor Culture Hub`,
-        description: article.summary,
-        schema: {
-          '@context': 'https://schema.org',
-          '@type': 'Article',
-          headline: article.title,
+    } else if (path.startsWith('/culture')) {
+      const slugMatch = path.replace('/culture/', '').replace('/culture', '');
+      const article = chapters.find((a) => a.slug === slugMatch) || chapters[0];
+      if (article) {
+        updateSeoMeta({
+          title: `${article.title} — Potre Maamor Culture Hub`,
           description: article.summary,
-          author: { '@type': 'Organization', name: 'Potre Maamor' },
-        },
-      });
-    } else if (currentPage === 'learn') {
+          schema: {
+            '@context': 'https://schema.org',
+            '@type': 'Article',
+            headline: article.title,
+            description: article.summary,
+            author: { '@type': 'Organization', name: 'Potre Maamor' },
+          },
+        });
+      }
+    } else if (path.startsWith('/learn')) {
       updateSeoMeta({
         title: 'Learn Maranao Glossary, Quiz & Educator Guides — Potre Maamor',
         description:
-          'Search 24 Maranao glossary terms with pronunciation guides, take our Maranao heritage quiz, and download classroom lesson plans.',
+          'Search Maranao glossary terms with pronunciation guides, take our Maranao heritage quiz, and download classroom lesson plans.',
         schema: {
           '@context': 'https://schema.org',
           '@type': 'FAQPage',
           name: 'Maranao Heritage Glossary & Quiz',
         },
       });
-    } else if (currentPage === 'shop') {
+    } else if (path.startsWith('/shop')) {
       updateSeoMeta({
         title: 'The Heritage Shop — Buy Authentic Maranao Malong, Okir & Halal Attar',
         description:
           'Shop handwoven malong a landap, Tugaya brassware, okir wood carvings, and halal alcohol-free attars—every piece tied to its cultural story.',
       });
-    } else if (currentPage === 'gallery') {
+    } else if (path.startsWith('/gallery')) {
       updateSeoMeta({
         title: 'Gallery & Voices of Lanao — Potre Maamor',
         description:
           'Explore curated photography, okir motif studies, and interviews with Maranao weavers, carvers, and elders.',
       });
-    } else if (currentPage === 'about') {
+    } else if (path.startsWith('/about')) {
       updateSeoMeta({
         title: 'About Potre Maamor — Maranao Cultural Stewardship',
         description:
           'Learn how Potre Maamor partners with Maranao weavers, brass casters, and cultural bearers across Lanao del Sur.',
       });
-    } else if (currentPage === 'contact') {
+    } else if (path.startsWith('/contact')) {
       updateSeoMeta({
         title: 'Contact & School Visits — Potre Maamor',
         description:
           'Connect with Potre Maamor for cultural advisory notes, school workshops, and artisan inquiries.',
       });
+    } else if (path.startsWith('/admin')) {
+      updateSeoMeta({
+        title: 'Admin Atelier — Potre Maamor',
+        description: 'Potre Maamor administrative dashboard for cultural content, shop catalog, and orders.',
+      });
     } else {
       updateSeoMeta({
-        title: 'Legal & Cultural-Use Policy — Potre Maamor',
+        title: 'Potre Maamor — Maranao Cultural Heritage',
         description:
-          'Read our Cultural-Use & Respect Policy, shipping guidelines, returns, privacy, and terms.',
+          'Wear the Heritage. Know the Story. Potre Maamor Maranao cultural education and fair-trade artisan atelier.',
       });
     }
-  }, [currentPage, cultureSlug]);
+  }, [location.pathname, chapters]);
 
   const handleNavigate = (page: PageRoute, slug?: string) => {
-    setCurrentPage(page);
-    if (page === 'culture' && slug) {
-      setCultureSlug(slug);
+    if (page === 'home') {
+      navigate('/');
+    } else if (page === 'culture') {
+      navigate(slug ? `/culture/${slug}` : '/culture');
+    } else {
+      navigate(`/${page}`);
     }
     if (page === 'shop') {
       trackEvent('shop_click', { from: currentPage });
@@ -147,6 +184,9 @@ export default function App() {
   };
 
   const handleAddToCart = (product: Product, selectedVariants?: Record<string, string>) => {
+    const stockCount = typeof product.stock === 'number' ? product.stock : product.inStock ? 10 : 0;
+    if (stockCount <= 0) return;
+
     const defaults: Record<string, string> = {};
     product.variants.forEach((v) => {
       defaults[v.label] = selectedVariants?.[v.label] || v.options[0];
@@ -187,10 +227,37 @@ export default function App() {
   };
 
   const handleToggleWishlist = (id: string) => {
-    setWishlist((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+    void toggleWishlist(id);
   };
 
   const totalItems = cart.reduce((sum, item) => sum + item.quantity, 0);
+
+  if (location.pathname.startsWith('/admin')) {
+    return (
+      <>
+        <Routes>
+          <Route
+            path="/admin"
+            element={
+              <ProtectedAdminRoute>
+                <AdminPage />
+              </ProtectedAdminRoute>
+            }
+          />
+          <Route
+            path="/admin/:section"
+            element={
+              <ProtectedAdminRoute>
+                <AdminPage />
+              </ProtectedAdminRoute>
+            }
+          />
+          <Route path="*" element={<Navigate to="/admin" replace />} />
+        </Routes>
+        <AuthModal />
+      </>
+    );
+  }
 
   return (
     <LayoutShell
@@ -203,36 +270,83 @@ export default function App() {
       cartCount={totalItems}
       onOpenCart={() => setCartOpen(true)}
     >
-      {currentPage === 'home' && (
-        <HomePage
-          language={language}
-          onNavigate={handleNavigate}
-          onOpenProduct={setActiveProduct}
-          onQuickAdd={(p) => handleAddToCart(p)}
+      <Routes>
+        <Route
+          path="/"
+          element={
+            <HomePage
+              language={language}
+              onNavigate={handleNavigate}
+              onOpenProduct={setActiveProduct}
+              onQuickAdd={(p) => handleAddToCart(p)}
+            />
+          }
         />
-      )}
-      {currentPage === 'culture' && (
-        <CultureHubPage
-          selectedSlug={cultureSlug}
-          onSelectSlug={setCultureSlug}
-          onNavigate={handleNavigate}
-          onOpenProduct={setActiveProduct}
+        <Route
+          path="/culture"
+          element={
+            <CultureHubRoute onNavigate={handleNavigate} onOpenProduct={setActiveProduct} />
+          }
         />
-      )}
-      {currentPage === 'learn' && <LearnPage onNavigate={handleNavigate} />}
-      {currentPage === 'gallery' && <GalleryPage onNavigate={handleNavigate} />}
-      {currentPage === 'shop' && (
-        <ShopPage
-          onOpenProduct={setActiveProduct}
-          onQuickAdd={(p) => handleAddToCart(p)}
-          wishlist={wishlist}
-          onToggleWishlist={handleToggleWishlist}
-          onNavigate={handleNavigate}
+        <Route
+          path="/culture/:slug"
+          element={
+            <CultureHubRoute onNavigate={handleNavigate} onOpenProduct={setActiveProduct} />
+          }
         />
-      )}
-      {currentPage === 'about' && <AboutPage onNavigate={handleNavigate} />}
-      {currentPage === 'contact' && <ContactPage />}
-      {currentPage === 'legal' && <LegalPage />}
+        <Route path="/learn" element={<LearnPage onNavigate={handleNavigate} />} />
+        <Route path="/gallery" element={<GalleryPage onNavigate={handleNavigate} />} />
+        <Route
+          path="/shop"
+          element={
+            <ShopPage
+              onOpenProduct={setActiveProduct}
+              onQuickAdd={(p) => handleAddToCart(p)}
+              wishlist={wishlist}
+              onToggleWishlist={handleToggleWishlist}
+              onNavigate={handleNavigate}
+            />
+          }
+        />
+        <Route path="/about" element={<AboutPage onNavigate={handleNavigate} />} />
+        <Route path="/contact" element={<ContactPage />} />
+        <Route path="/legal" element={<LegalPage />} />
+        <Route
+          path="/account"
+          element={
+            <ProtectedCustomerRoute>
+              <MyAccountPage />
+            </ProtectedCustomerRoute>
+          }
+        />
+        <Route
+          path="/orders"
+          element={
+            <ProtectedCustomerRoute>
+              <MyOrdersPage />
+            </ProtectedCustomerRoute>
+          }
+        />
+        <Route
+          path="/wishlist"
+          element={
+            <WishlistPage
+              onOpenProduct={setActiveProduct}
+              onQuickAdd={(p) => handleAddToCart(p)}
+              onNavigate={handleNavigate}
+            />
+          }
+        />
+        <Route
+          path="/order-confirmation/:orderId"
+          element={
+            <ProtectedCustomerRoute>
+              <OrderConfirmationPage />
+            </ProtectedCustomerRoute>
+          }
+        />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
 
       <ProductDetailModal
         product={activeProduct}
@@ -252,6 +366,20 @@ export default function App() {
         onClearCart={() => setCart([])}
         onNavigate={handleNavigate}
       />
+
+      <AuthModal />
     </LayoutShell>
+  );
+};
+
+export default function App() {
+  return (
+    <ToastProvider>
+      <AuthProvider>
+        <DataProvider>
+          <AppShellContent />
+        </DataProvider>
+      </AuthProvider>
+    </ToastProvider>
   );
 }

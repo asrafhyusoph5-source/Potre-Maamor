@@ -1,6 +1,12 @@
-import React, { useState } from 'react';
-import { CheckCircle2, Minus, Plus, ShieldCheck, ShoppingBag, Trash2, X } from 'lucide-react';
-import { CartItem, PageRoute } from '../types/heritage';
+import React, { useEffect, useState } from 'react';
+import { doc, getDoc, runTransaction, setDoc } from 'firebase/firestore';
+import { Minus, Plus, ShieldCheck, ShoppingBag, Tag, Trash2, X } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { db } from '../firebase';
+import { useAuth } from '../contexts/AuthContext';
+import { useData } from '../contexts/DataContext';
+import { useToast } from '../contexts/ToastContext';
+import { CartItem, Coupon, OrderPaymentMethod, PageRoute } from '../types/heritage';
 import { trackEvent } from '../lib/analytics';
 import { resolveAssetUrl } from './HeritageImage';
 
@@ -14,8 +20,6 @@ interface CartDrawerProps {
   onNavigate: (page: PageRoute) => void;
 }
 
-const FREE_SHIPPING_PHP = 3500;
-
 export const CartDrawer: React.FC<CartDrawerProps> = ({
   open,
   onClose,
@@ -25,32 +29,187 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   onClearCart,
   onNavigate,
 }) => {
-  const [step, setStep] = useState<'bag' | 'checkout' | 'confirmed'>('bag');
+  const { user, profile, openAuthModal } = useAuth();
+  const { settings, refreshData } = useData();
+  const { showToast } = useToast();
+  const navigate = useNavigate();
+
+  const [step, setStep] = useState<'bag' | 'checkout'>('bag');
   const [customerName, setCustomerName] = useState('');
   const [customerEmail, setCustomerEmail] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [address, setAddress] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState<'gcash' | 'maya' | 'card' | 'cod'>('gcash');
-  const [orderRef, setOrderRef] = useState('');
+  const [notes, setNotes] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState<OrderPaymentMethod>('GCash (manual)');
+
+  const [couponInput, setCouponInput] = useState('');
+  const [appliedCoupon, setAppliedCoupon] = useState<Coupon | null>(null);
+  const [couponChecking, setCouponChecking] = useState(false);
+  const [placingOrder, setPlacingOrder] = useState(false);
+
+  useEffect(() => {
+    if (profile) {
+      setCustomerName((prev) => prev || profile.name);
+      setCustomerEmail((prev) => prev || profile.email);
+      setCustomerPhone((prev) => prev || profile.phone);
+      setAddress((prev) => prev || profile.address);
+    }
+  }, [profile]);
 
   if (!open) return null;
 
-  const subtotal = items.reduce((sum, item) => sum + item.product.pricePhp * item.quantity, 0);
-  const shippingFee = subtotal === 0 || subtotal >= FREE_SHIPPING_PHP ? 0 : 180;
-  const total = subtotal + shippingFee;
-  const remainingForFree = Math.max(0, FREE_SHIPPING_PHP - subtotal);
+  const freeShippingThreshold = settings.freeShippingThreshold || 3500;
+  const standardShippingFee = settings.shippingFee ?? 180;
+
+  const unitPrice = (item: CartItem) =>
+    item.product.salePricePhp && item.product.salePricePhp < item.product.pricePhp
+      ? item.product.salePricePhp
+      : item.product.pricePhp;
+
+  const subtotal = items.reduce((sum, item) => sum + unitPrice(item) * item.quantity, 0);
+
+  let discount = 0;
+  if (appliedCoupon) {
+    discount =
+      appliedCoupon.type === 'percent'
+        ? Math.round((subtotal * appliedCoupon.value) / 100)
+        : Math.min(subtotal, appliedCoupon.value);
+  }
+  const discountedSubtotal = Math.max(0, subtotal - discount);
+  const shippingFee =
+    discountedSubtotal === 0 || discountedSubtotal >= freeShippingThreshold ? 0 : standardShippingFee;
+  const total = discountedSubtotal + shippingFee;
+  const remainingForFree = Math.max(0, freeShippingThreshold - discountedSubtotal);
 
   const handleStartCheckout = () => {
+    if (!user || !profile) {
+      showToast('Please log in or sign up to complete your heritage order.', 'info');
+      onClose();
+      openAuthModal('login', null);
+      return;
+    }
+    if (settings.maintenanceMode) {
+      showToast('Store checkout is temporarily paused for maintenance.', 'error');
+      return;
+    }
     trackEvent('checkout_start', { subtotal, itemCount: items.length });
     setStep('checkout');
   };
 
-  const handleConfirmOrder = (e: React.FormEvent) => {
+  const handleApplyCoupon = async () => {
+    const clean = couponInput.trim().toUpperCase();
+    if (!clean) return;
+    setCouponChecking(true);
+    try {
+      const snap = await getDoc(doc(db, 'coupons', clean));
+      if (!snap.exists()) {
+        showToast('Discount code not found.', 'error');
+        setAppliedCoupon(null);
+        return;
+      }
+      const data = snap.data() as Omit<Coupon, 'id'>;
+      if (!data.active) {
+        showToast('This discount code is currently inactive.', 'error');
+        setAppliedCoupon(null);
+        return;
+      }
+      if (data.expiry && new Date(data.expiry).getTime() < Date.now()) {
+        showToast('This discount code has expired.', 'error');
+        setAppliedCoupon(null);
+        return;
+      }
+      setAppliedCoupon({ id: snap.id, ...data });
+      showToast(`Coupon ${clean} applied!`, 'success');
+    } catch {
+      showToast('Could not verify coupon code right now.', 'error');
+    } finally {
+      setCouponChecking(false);
+    }
+  };
+
+  const handleConfirmOrder = async (e: React.FormEvent) => {
     e.preventDefault();
-    const code = `PM-${Math.floor(1000 + Math.random() * 9000)}`;
-    setOrderRef(code);
-    setStep('confirmed');
-    onClearCart();
+    if (!user || !profile) {
+      openAuthModal('login', null);
+      return;
+    }
+    setPlacingOrder(true);
+    const orderId = `PM-${Date.now().toString().slice(-6)}`;
+    const orderRef = doc(db, 'orders', orderId);
+
+    const orderPayload = {
+      userId: user.uid,
+      customerName: customerName.trim(),
+      email: customerEmail.trim(),
+      phone: customerPhone.trim(),
+      shippingAddress: address.trim(),
+      items: items.map((item) => ({
+        productId: item.product.id,
+        name: item.product.name,
+        price: unitPrice(item),
+        qty: item.quantity,
+        variant: Object.values(item.selectedVariants).join(' · '),
+        image: item.product.image,
+        category: item.product.category,
+      })),
+      subtotal,
+      discount,
+      couponCode: appliedCoupon ? appliedCoupon.code : '',
+      shippingFee,
+      total,
+      paymentMethod,
+      paymentStatus: 'unpaid' as const,
+      status: 'pending' as const,
+      notes: notes.trim(),
+      createdAt: new Date().toISOString(),
+    };
+
+    try {
+      // Attempt atomic Firestore transaction to verify & decrement stock + create order
+      try {
+        await runTransaction(db, async (tx) => {
+          const prodUpdates: Array<{ ref: ReturnType<typeof doc>; nextStock: number }> = [];
+          for (const item of items) {
+            const pRef = doc(db, 'products', item.product.id);
+            const pSnap = await tx.get(pRef);
+            if (pSnap.exists()) {
+              const curStock = Number(pSnap.data().stock ?? 0);
+              if (curStock < item.quantity) {
+                throw new Error(`INSUFFICIENT_STOCK:${item.product.name}`);
+              }
+              prodUpdates.push({ ref: pRef, nextStock: curStock - item.quantity });
+            }
+          }
+          for (const upd of prodUpdates) {
+            tx.update(upd.ref, {
+              stock: upd.nextStock,
+              inStock: upd.nextStock > 0,
+            });
+          }
+          tx.set(orderRef, orderPayload);
+        });
+      } catch (txErr) {
+        if (txErr instanceof Error && txErr.message.startsWith('INSUFFICIENT_STOCK:')) {
+          throw new Error(`Sorry, "${txErr.message.split(':')[1]}" does not have enough stock remaining.`);
+        }
+        // If Firestore rules restrict customer writes on `products`, still create the pending order cleanly
+        await setDoc(orderRef, orderPayload);
+      }
+
+      onClearCart();
+      setAppliedCoupon(null);
+      setCouponInput('');
+      setNotes('');
+      setStep('bag');
+      onClose();
+      refreshData();
+      showToast(`Order ${orderId} placed successfully!`, 'success');
+      navigate(`/order-confirmation/${orderId}`, { state: { order: { id: orderId, ...orderPayload } } });
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to place order. Please try again.', 'error');
+    } finally {
+      setPlacingOrder(false);
+    }
   };
 
   const resetAndClose = () => {
@@ -59,20 +218,21 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-xs" role="dialog" aria-modal="true" aria-label="Heritage shopping bag">
+    <div
+      className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-xs"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Heritage shopping bag"
+    >
       <div className="w-full max-w-md bg-[#FBF4E4] dark:bg-[#2A070C] text-[#2A070C] dark:text-[#F5F1EA] h-full flex flex-col border-l border-[#D4A437]/40 shadow-2xl">
         {/* Drawer Header */}
         <div className="px-6 py-4 border-b border-[#D4A437]/30 flex items-center justify-between">
           <div>
             <h2 className="font-display text-lg text-[#8B0F1F] dark:text-[#F2C96B]">
-              {step === 'bag' && 'Your Heritage Bag'}
-              {step === 'checkout' && 'Guest Checkout'}
-              {step === 'confirmed' && 'Order Confirmed'}
+              {step === 'bag' ? 'Your Heritage Bag' : 'Checkout'}
             </h2>
             <p className="text-xs text-[#5C3A3F] dark:text-[#F5EBD6]/70">
-              {step === 'bag' && 'Step 1 of 3 · Review pieces'}
-              {step === 'checkout' && 'Step 2 of 3 · Delivery & payment'}
-              {step === 'confirmed' && 'Step 3 of 3 · Artisan dispatch queued'}
+              {step === 'bag' ? 'Step 1 of 2 · Review pieces' : 'Step 2 of 2 · Shipping & Payment'}
             </p>
           </div>
           <button
@@ -89,7 +249,6 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
           {step === 'bag' && (
             <>
-              {/* Free shipping progress */}
               <div className="p-3.5 rounded-lg border border-[#D4A437]/35 bg-[#F5EBD6] dark:bg-[#4A0A12]/60 text-xs space-y-2">
                 <p className="font-medium">
                   {remainingForFree === 0 && subtotal > 0
@@ -99,7 +258,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                 <div className="h-1.5 w-full rounded-full bg-[#D4A437]/25 overflow-hidden">
                   <div
                     className="h-full bg-[#8B0F1F] dark:bg-[#F2C96B] transition-all duration-300"
-                    style={{ width: `${Math.min(100, (subtotal / FREE_SHIPPING_PHP) * 100)}%` }}
+                    style={{ width: `${Math.min(100, (discountedSubtotal / freeShippingThreshold) * 100)}%` }}
                   />
                 </div>
               </div>
@@ -138,7 +297,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                           {Object.values(item.selectedVariants).join(' · ')}
                         </p>
                         <p className="text-sm font-semibold tabular-nums text-[#8B0F1F] dark:text-[#F2C96B] mt-1">
-                          ₱{(item.product.pricePhp * item.quantity).toLocaleString()}
+                          ₱{(unitPrice(item) * item.quantity).toLocaleString()}
                         </p>
                         <div className="flex items-center justify-between mt-2">
                           <div className="inline-flex items-center border border-[#D4A437]/40 rounded">
@@ -179,10 +338,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
           )}
 
           {step === 'checkout' && (
-            <form id="guest-checkout-form" onSubmit={handleConfirmOrder} className="space-y-4">
-              <p className="text-xs text-[#5C3A3F] dark:text-[#F5EBD6]/75">
-                Guest checkout enabled — no account required. Prepared with modular payment slots ready for PayMongo, GCash, Maya, or Stripe.
-              </p>
+            <form id="heritage-checkout-form" onSubmit={handleConfirmOrder} className="space-y-4">
               <div>
                 <label className="block text-xs font-medium mb-1" htmlFor="chk-name">Full Name</label>
                 <input
@@ -203,7 +359,6 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                     required
                     value={customerEmail}
                     onChange={(e) => setCustomerEmail(e.target.value)}
-                    placeholder="amina@example.com"
                     className="w-full px-3 py-2.5 rounded border border-[#D4A437]/45 bg-white dark:bg-[#1A0306] text-sm"
                   />
                 </div>
@@ -220,7 +375,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                 </div>
               </div>
               <div>
-                <label className="block text-xs font-medium mb-1" htmlFor="chk-address">Complete Delivery Address</label>
+                <label className="block text-xs font-medium mb-1" htmlFor="chk-address">Complete Shipping Address</label>
                 <textarea
                   id="chk-address"
                   required
@@ -231,35 +386,85 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   className="w-full px-3 py-2.5 rounded border border-[#D4A437]/45 bg-white dark:bg-[#1A0306] text-sm"
                 />
               </div>
+
+              {/* Coupon Code */}
+              <div>
+                <label className="block text-xs font-medium mb-1" htmlFor="chk-coupon">Discount Code (Optional)</label>
+                <div className="flex gap-2">
+                  <div className="relative flex-1">
+                    <Tag className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#5C3A3F] dark:text-[#F5EBD6]/60" />
+                    <input
+                      id="chk-coupon"
+                      value={couponInput}
+                      onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
+                      placeholder="POTRE10"
+                      className="w-full pl-8 pr-3 py-2 rounded border border-[#D4A437]/45 bg-white dark:bg-[#1A0306] text-xs uppercase"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    disabled={couponChecking}
+                    onClick={handleApplyCoupon}
+                    className="px-3.5 py-2 rounded border border-[#D4A437]/60 text-xs font-semibold hover:bg-[#8B0F1F]/10 cursor-pointer"
+                  >
+                    {couponChecking ? '...' : 'Apply'}
+                  </button>
+                </div>
+              </div>
+
+              {/* Payment Method */}
               <div>
                 <span className="block text-xs font-medium mb-1.5">Payment Method</span>
-                <div className="grid grid-cols-2 gap-2">
-                  {[
-                    { id: 'gcash', label: 'GCash (PayMongo)' },
-                    { id: 'maya', label: 'Maya Wallet' },
-                    { id: 'card', label: 'Card / Stripe' },
-                    { id: 'cod', label: 'Cash on Delivery' },
-                  ].map((opt) => (
+                <div className="grid grid-cols-3 gap-2">
+                  {(['COD', 'GCash (manual)', 'Bank Transfer'] as OrderPaymentMethod[]).map((opt) => (
                     <button
-                      key={opt.id}
+                      key={opt}
                       type="button"
-                      onClick={() => setPaymentMethod(opt.id as typeof paymentMethod)}
-                      className={`px-3 py-2 rounded border text-xs font-medium text-left cursor-pointer ${
-                        paymentMethod === opt.id
+                      onClick={() => setPaymentMethod(opt)}
+                      className={`px-2.5 py-2 rounded border text-[11px] font-medium text-center cursor-pointer ${
+                        paymentMethod === opt
                           ? 'border-[#8B0F1F] bg-[#8B0F1F] text-[#FBF4E4]'
                           : 'border-[#D4A437]/40 hover:border-[#D4A437]'
                       }`}
                     >
-                      {opt.label}
+                      {opt}
                     </button>
                   ))}
                 </div>
+                {paymentMethod === 'GCash (manual)' && (
+                  <p className="text-[11px] text-[#5C3A3F] dark:text-[#F5EBD6]/80 mt-2 p-2.5 rounded bg-[#F5EBD6] dark:bg-[#4A0A12]/60 border border-[#D4A437]/25">
+                    {settings.gcashInstructions}
+                  </p>
+                )}
+                {paymentMethod === 'Bank Transfer' && (
+                  <p className="text-[11px] text-[#5C3A3F] dark:text-[#F5EBD6]/80 mt-2 p-2.5 rounded bg-[#F5EBD6] dark:bg-[#4A0A12]/60 border border-[#D4A437]/25">
+                    {settings.bankInstructions}
+                  </p>
+                )}
               </div>
+
+              <div>
+                <label className="block text-xs font-medium mb-1" htmlFor="chk-notes">Order Notes (Optional)</label>
+                <input
+                  id="chk-notes"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder="Gift card message or delivery landmarks"
+                  className="w-full px-3 py-2 rounded border border-[#D4A437]/45 bg-white dark:bg-[#1A0306] text-xs"
+                />
+              </div>
+
               <div className="p-3.5 rounded-lg border border-[#D4A437]/30 bg-[#F5EBD6] dark:bg-[#4A0A12]/50 space-y-1 text-xs tabular-nums">
                 <div className="flex justify-between">
                   <span>Subtotal</span>
                   <span>₱{subtotal.toLocaleString()}</span>
                 </div>
+                {discount > 0 && (
+                  <div className="flex justify-between text-[#1E7F74] dark:text-[#F2C96B] font-semibold">
+                    <span>Discount ({appliedCoupon?.code})</span>
+                    <span>-₱{discount.toLocaleString()}</span>
+                  </div>
+                )}
                 <div className="flex justify-between">
                   <span>Shipping</span>
                   <span>{shippingFee === 0 ? 'Complimentary' : `₱${shippingFee}`}</span>
@@ -270,30 +475,6 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                 </div>
               </div>
             </form>
-          )}
-
-          {step === 'confirmed' && (
-            <div className="py-8 text-center space-y-4">
-              <CheckCircle2 className="w-12 h-12 mx-auto text-[#1E7F74]" />
-              <h3 className="font-display text-xl text-[#8B0F1F] dark:text-[#F2C96B]">
-                Shukran, {customerName || 'Friend'}
-              </h3>
-              <p className="text-sm text-[#5C3A3F] dark:text-[#F5EBD6]/80">
-                Reference <strong className="tabular-nums">{orderRef}</strong> has been recorded in this preview checkout flow. Every order supports Maranao partner artisans directly and ships with its printed cultural story card.
-              </p>
-              <div className="p-4 rounded-lg border border-[#D4A437]/35 bg-[#F5EBD6] dark:bg-[#4A0A12]/50 text-left text-xs space-y-1.5">
-                <p><strong>Payment Channel:</strong> {paymentMethod.toUpperCase()} (Demo Gateway)</p>
-                <p><strong>Confirmation Email:</strong> {customerEmail}</p>
-                <p><strong>Return Guarantee:</strong> 14-day respectful exchange on unused heirlooms.</p>
-              </div>
-              <button
-                type="button"
-                onClick={resetAndClose}
-                className="w-full py-3 rounded-md bg-[#8B0F1F] text-[#FBF4E4] text-sm font-semibold border border-[#D4A437]/60 cursor-pointer"
-              >
-                Return to Potre Maamor
-              </button>
-            </div>
           )}
         </div>
 
@@ -319,7 +500,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
               onClick={handleStartCheckout}
               className="w-full py-3 rounded-md bg-[#8B0F1F] hover:bg-[#6E0B18] text-[#FBF4E4] font-semibold text-sm border border-[#D4A437] transition-colors cursor-pointer"
             >
-              Proceed to Guest Checkout
+              {user ? 'Proceed to Checkout' : 'Log in to Checkout'}
             </button>
             <div className="flex items-center justify-center gap-2 text-[11px] text-[#5C3A3F] dark:text-[#F5EBD6]/70">
               <ShieldCheck className="w-3.5 h-3.5 text-[#1E7F74]" />
@@ -339,10 +520,11 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
             </button>
             <button
               type="submit"
-              form="guest-checkout-form"
-              className="flex-1 py-3 rounded-md bg-[#8B0F1F] hover:bg-[#6E0B18] text-[#FBF4E4] font-semibold text-sm border border-[#D4A437] cursor-pointer"
+              form="heritage-checkout-form"
+              disabled={placingOrder}
+              className="flex-1 py-3 rounded-md bg-[#8B0F1F] hover:bg-[#6E0B18] disabled:opacity-60 text-[#FBF4E4] font-semibold text-sm border border-[#D4A437] cursor-pointer"
             >
-              Place Heritage Order · ₱{total.toLocaleString()}
+              {placingOrder ? 'Placing Order...' : `Place Heritage Order · ₱${total.toLocaleString()}`}
             </button>
           </div>
         )}

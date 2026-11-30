@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { Film, X } from 'lucide-react';
-import { GALLERY_ITEMS, VOICES_OF_LANAO } from '../data/quizAndGallery';
+import { ExternalLink, Film, X } from 'lucide-react';
+import { useData } from '../contexts/DataContext';
 import { GalleryItem, PageRoute } from '../types/heritage';
 import { HeritageImage } from '../components/HeritageImage';
 import { OkirHeaderDivider } from '../components/OkirOrnaments';
@@ -9,7 +9,13 @@ interface GalleryPageProps {
   onNavigate: (page: PageRoute, slug?: string) => void;
 }
 
+function isSafeHttpUrl(url?: string): boolean {
+  if (!url) return false;
+  return /^https?:\/\//i.test(url.trim());
+}
+
 export const GalleryPage: React.FC<GalleryPageProps> = ({ onNavigate }) => {
+  const { gallery, voices, documentaries } = useData();
   const [filter, setFilter] = useState<'All' | GalleryItem['category']>('All');
   const [lightboxItem, setLightboxItem] = useState<GalleryItem | null>(null);
 
@@ -23,30 +29,9 @@ export const GalleryPage: React.FC<GalleryPageProps> = ({ onNavigate }) => {
   ];
 
   const filteredItems = useMemo(() => {
-    if (filter === 'All') return GALLERY_ITEMS;
-    return GALLERY_ITEMS.filter((item) => item.category === filter);
-  }, [filter]);
-
-  const documentaries = [
-    {
-      title: 'The Looms of Lumbayanague',
-      duration: '14 min documentary reel',
-      topic: 'Backstrap langkit weaving and women’s household cooperatives.',
-      slug: 'traditional-clothing',
-    },
-    {
-      title: 'Molten Brass Along Lake Lanao',
-      duration: '18 min craft portrait',
-      topic: 'Inside Tugaya’s lost-wax foundries forging kendi and kulintang.',
-      slug: 'okir-arts',
-    },
-    {
-      title: 'Songs of Bembaran Under Canvas',
-      duration: '22 min oral archive',
-      topic: 'Elders and youth keepers chanting Darangen verses in rebuilt Marawi.',
-      slug: 'literature-darangen',
-    },
-  ];
+    if (filter === 'All') return gallery;
+    return gallery.filter((item) => item.category === filter);
+  }, [filter, gallery]);
 
   return (
     <div className="bg-[#FBF4E4] dark:bg-[#230408] min-h-screen">
@@ -134,14 +119,26 @@ export const GalleryPage: React.FC<GalleryPageProps> = ({ onNavigate }) => {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             {documentaries.map((doc) => (
               <div
-                key={doc.title}
+                key={doc.id || doc.title}
                 className="rounded-xl border border-[#D4A437]/40 bg-[#4A0A12] text-[#FBF4E4] p-6 flex flex-col justify-between space-y-5"
               >
                 <div className="space-y-3">
                   <div className="aspect-video rounded-lg bg-[#230408] border border-[#D4A437]/30 flex flex-col items-center justify-center p-4 text-center">
                     <Film className="w-8 h-8 text-[#F2C96B] mb-2" />
                     <span className="text-xs text-[#F2C96B] font-semibold">{doc.duration}</span>
-                    <span className="text-[11px] text-[#F5EBD6]/65 mt-1">Documentary video embed slot</span>
+                    {isSafeHttpUrl(doc.embedUrl) ? (
+                      <a
+                        href={doc.embedUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mt-2 inline-flex items-center gap-1 text-xs underline text-[#FBF4E4] hover:text-[#F2C96B]"
+                      >
+                        <span>Watch Reel</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    ) : (
+                      <span className="text-[11px] text-[#F5EBD6]/65 mt-1">Documentary video embed slot</span>
+                    )}
                   </div>
                   <h3 className="font-display text-xl text-[#FBF4E4]">{doc.title}</h3>
                   <p className="text-sm text-[#F5EBD6]/80 leading-relaxed">{doc.topic}</p>
@@ -170,7 +167,7 @@ export const GalleryPage: React.FC<GalleryPageProps> = ({ onNavigate }) => {
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {VOICES_OF_LANAO.map((voice) => (
+            {voices.map((voice) => (
               <article
                 key={voice.id}
                 className="p-6 sm:p-8 rounded-xl border border-[#D4A437]/40 bg-[#F5EBD6] dark:bg-[#33060C] space-y-4"

@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Heart, Search, ShieldCheck, Truck } from 'lucide-react';
-import { PRODUCTS } from '../data/products';
+import { useData } from '../contexts/DataContext';
 import { PageRoute, Product, ProductCategory } from '../types/heritage';
 import { HeritageImage } from '../components/HeritageImage';
 import { OkirHeaderDivider } from '../components/OkirOrnaments';
@@ -20,6 +20,7 @@ export const ShopPage: React.FC<ShopPageProps> = ({
   onToggleWishlist,
   onNavigate,
 }) => {
+  const { products, settings } = useData();
   const [category, setCategory] = useState<'All' | ProductCategory>('All');
   const [sortBy, setSortBy] = useState<'featured' | 'price-asc' | 'price-desc'>('featured');
   const [search, setSearch] = useState('');
@@ -35,9 +36,14 @@ export const ShopPage: React.FC<ShopPageProps> = ({
     'Gifts & Bundles',
   ];
 
+  const effectivePrice = (p: Product) =>
+    typeof p.salePricePhp === 'number' && p.salePricePhp > 0 && p.salePricePhp < p.pricePhp
+      ? p.salePricePhp
+      : p.pricePhp;
+
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const list = PRODUCTS.filter((p) => {
+    const list = products.filter((p) => {
       const catMatch = category === 'All' || p.category === category;
       const savedMatch = !savedOnly || wishlist.includes(p.id);
       const searchMatch =
@@ -48,10 +54,10 @@ export const ShopPage: React.FC<ShopPageProps> = ({
       return catMatch && savedMatch && searchMatch;
     });
 
-    if (sortBy === 'price-asc') return [...list].sort((a, b) => a.pricePhp - b.pricePhp);
-    if (sortBy === 'price-desc') return [...list].sort((a, b) => b.pricePhp - a.pricePhp);
+    if (sortBy === 'price-asc') return [...list].sort((a, b) => effectivePrice(a) - effectivePrice(b));
+    if (sortBy === 'price-desc') return [...list].sort((a, b) => effectivePrice(b) - effectivePrice(a));
     return list;
-  }, [category, savedOnly, search, sortBy, wishlist]);
+  }, [category, products, savedOnly, search, sortBy, wishlist]);
 
   return (
     <div className="bg-[#FBF4E4] dark:bg-[#230408] min-h-screen">
@@ -131,7 +137,7 @@ export const ShopPage: React.FC<ShopPageProps> = ({
           </div>
 
           <p className="text-xs text-[#5C3A3F] dark:text-[#F5EBD6]/70 tabular-nums">
-            Showing {filteredProducts.length} of {PRODUCTS.length} heritage pieces
+            Showing {filteredProducts.length} of {products.length} heritage pieces
           </p>
         </div>
 
@@ -148,13 +154,20 @@ export const ShopPage: React.FC<ShopPageProps> = ({
               }}
               className="text-xs font-semibold text-[#8B0F1F] dark:text-[#F2C96B] underline cursor-pointer"
             >
-              Show all 20 heritage pieces
+              Show all {products.length} heritage pieces
             </button>
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-7">
             {filteredProducts.map((product) => {
               const saved = wishlist.includes(product.id);
+              const hasSale =
+                typeof product.salePricePhp === 'number' &&
+                product.salePricePhp > 0 &&
+                product.salePricePhp < product.pricePhp;
+              const stockCount = typeof product.stock === 'number' ? product.stock : product.inStock ? 10 : 0;
+              const outOfStock = stockCount <= 0;
+
               return (
                 <article
                   key={product.id}
@@ -188,7 +201,13 @@ export const ShopPage: React.FC<ShopPageProps> = ({
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between gap-2 text-[11px] uppercase tracking-wider text-[#8B0F1F] dark:text-[#F2C96B]">
                         <span>{product.category}</span>
-                        {product.badge && <span className="text-[#1E7F74] dark:text-[#F2C96B] font-semibold">{product.badge}</span>}
+                        {outOfStock ? (
+                          <span className="text-[#8B0F1F] dark:text-[#F2C96B] font-semibold">Out of Stock</span>
+                        ) : stockCount <= 5 ? (
+                          <span className="text-[#B45309] dark:text-[#F2C96B] font-semibold">Only {stockCount} left</span>
+                        ) : product.badge ? (
+                          <span className="text-[#1E7F74] dark:text-[#F2C96B] font-semibold">{product.badge}</span>
+                        ) : null}
                       </div>
                       <button
                         type="button"
@@ -204,9 +223,16 @@ export const ShopPage: React.FC<ShopPageProps> = ({
 
                     <div className="space-y-3 pt-2 border-t border-[#D4A437]/20">
                       <div className="flex items-baseline justify-between">
-                        <span className="text-base font-bold tabular-nums text-[#8B0F1F] dark:text-[#F2C96B]">
-                          ₱{product.pricePhp.toLocaleString()}
-                        </span>
+                        <div className="flex items-baseline gap-2">
+                          <span className="text-base font-bold tabular-nums text-[#8B0F1F] dark:text-[#F2C96B]">
+                            ₱{(hasSale ? product.salePricePhp! : product.pricePhp).toLocaleString()}
+                          </span>
+                          {hasSale && (
+                            <span className="text-xs line-through tabular-nums opacity-60">
+                              ₱{product.pricePhp.toLocaleString()}
+                            </span>
+                          )}
+                        </div>
                         <button
                           type="button"
                           onClick={() => onNavigate('culture', product.cultureSlug)}
@@ -225,10 +251,11 @@ export const ShopPage: React.FC<ShopPageProps> = ({
                         </button>
                         <button
                           type="button"
+                          disabled={outOfStock}
                           onClick={() => onQuickAdd(product)}
-                          className="flex-1 py-2.5 rounded-md bg-[#8B0F1F] hover:bg-[#6E0B18] text-[#FBF4E4] text-xs font-semibold border border-[#D4A437]/50 cursor-pointer"
+                          className="flex-1 py-2.5 rounded-md bg-[#8B0F1F] hover:bg-[#6E0B18] disabled:opacity-50 text-[#FBF4E4] text-xs font-semibold border border-[#D4A437]/50 cursor-pointer"
                         >
-                          Add to Bag
+                          {outOfStock ? 'Out of Stock' : 'Add to Bag'}
                         </button>
                       </div>
                     </div>
@@ -260,7 +287,9 @@ export const ShopPage: React.FC<ShopPageProps> = ({
               <div className="p-4 rounded-lg bg-[#2B060B] border border-[#D4A437]/30 space-y-1">
                 <Truck className="w-5 h-5 text-[#F2C96B]" />
                 <p className="font-semibold text-[#FBF4E4]">Trusted Delivery</p>
-                <p className="text-[#F5EBD6]/75">Free shipping above ₱3,500 · 14-day respectful exchanges.</p>
+                <p className="text-[#F5EBD6]/75">
+                  Free shipping above ₱{(settings.freeShippingThreshold || 3500).toLocaleString()} · 14-day respectful exchanges.
+                </p>
               </div>
             </div>
           </div>

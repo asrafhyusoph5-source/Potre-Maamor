@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
+import { addDoc, collection } from 'firebase/firestore';
 import { ArrowRight, Check, ChevronRight, Volume2 } from 'lucide-react';
-import { CULTURE_ARTICLES } from '../data/articles';
-import { PRODUCTS } from '../data/products';
+import { db } from '../firebase';
+import { useData } from '../contexts/DataContext';
+import { useToast } from '../contexts/ToastContext';
 import { trackEvent } from '../lib/analytics';
 import { CultureArticle, PageRoute, Product } from '../types/heritage';
 import { HeritageImage } from '../components/HeritageImage';
@@ -28,18 +30,23 @@ export const CultureHubPage: React.FC<CultureHubPageProps> = ({
   onNavigate,
   onOpenProduct,
 }) => {
+  const { chapters, products } = useData();
+  const { showToast } = useToast();
+
   const activeArticle: CultureArticle =
-    CULTURE_ARTICLES.find((a) => a.slug === selectedSlug) || CULTURE_ARTICLES[0];
+    chapters.find((a) => a.slug === selectedSlug) || chapters[0];
 
   const [showScrollPrompt, setShowScrollPrompt] = useState(false);
   const [promptDismissed, setPromptDismissed] = useState(false);
   const [email, setEmail] = useState('');
   const [subscribed, setSubscribed] = useState(false);
+  const [subscribing, setSubscribing] = useState(false);
 
   useEffect(() => {
+    if (!activeArticle) return;
     trackEvent('story_read', { slug: activeArticle.slug, title: activeArticle.title });
     setShowScrollPrompt(false);
-  }, [activeArticle.slug, activeArticle.title]);
+  }, [activeArticle?.slug, activeArticle?.title]);
 
   useEffect(() => {
     const onScroll = () => {
@@ -53,7 +60,11 @@ export const CultureHubPage: React.FC<CultureHubPageProps> = ({
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
-  const relatedProducts = PRODUCTS.filter((p) => activeArticle.relatedProductIds.includes(p.id));
+  if (!activeArticle) return null;
+
+  const relatedProducts = products.filter((p) =>
+    activeArticle.relatedProductIds.includes(p.id)
+  );
 
   const speakWord = (word: string) => {
     if ('speechSynthesis' in window) {
@@ -103,9 +114,9 @@ export const CultureHubPage: React.FC<CultureHubPageProps> = ({
             Ten curated chapters exploring Lake Lanao history, Islamic faith, royal lineage, textiles, okir art, and living resilience.
           </p>
 
-          {/* 10 Chapter Selector Pills */}
+          {/* Chapter Selector Pills */}
           <div className="mt-6 flex items-center gap-2 overflow-x-auto pb-2" role="tablist" aria-label="Culture Hub chapters">
-            {CULTURE_ARTICLES.map((article) => {
+            {chapters.map((article) => {
               const isSelected = article.slug === activeArticle.slug;
               return (
                 <button
@@ -155,7 +166,7 @@ export const CultureHubPage: React.FC<CultureHubPageProps> = ({
             className="rounded-xl border border-[#D4A437]/35"
           />
           <figcaption className="text-xs font-editorial italic text-[#5C3A3F] dark:text-[#F5EBD6]/75 mt-2.5">
-            {activeArticle.heroAlt}
+            {activeArticle.heroCaption || activeArticle.heroAlt}
           </figcaption>
         </figure>
 
@@ -294,9 +305,9 @@ export const CultureHubPage: React.FC<CultureHubPageProps> = ({
           <button
             type="button"
             onClick={() => {
-              const cur = CULTURE_ARTICLES.findIndex((a) => a.slug === activeArticle.slug);
-              const prev = CULTURE_ARTICLES[(cur - 1 + CULTURE_ARTICLES.length) % CULTURE_ARTICLES.length];
-              onSelectSlug(prev.slug);
+              const cur = chapters.findIndex((a) => a.slug === activeArticle.slug);
+              const prev = chapters[(cur - 1 + chapters.length) % chapters.length];
+              if (prev) onSelectSlug(prev.slug);
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
             className="px-4 py-2.5 rounded-md border border-[#D4A437]/50 text-xs font-semibold hover:bg-[#8B0F1F]/10 cursor-pointer"
@@ -306,9 +317,9 @@ export const CultureHubPage: React.FC<CultureHubPageProps> = ({
           <button
             type="button"
             onClick={() => {
-              const cur = CULTURE_ARTICLES.findIndex((a) => a.slug === activeArticle.slug);
-              const next = CULTURE_ARTICLES[(cur + 1) % CULTURE_ARTICLES.length];
-              onSelectSlug(next.slug);
+              const cur = chapters.findIndex((a) => a.slug === activeArticle.slug);
+              const next = chapters[(cur + 1) % chapters.length];
+              if (next) onSelectSlug(next.slug);
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
             className="px-4 py-2.5 rounded-md bg-[#8B0F1F] text-[#FBF4E4] text-xs font-semibold border border-[#D4A437]/60 cursor-pointer"
@@ -332,11 +343,25 @@ export const CultureHubPage: React.FC<CultureHubPageProps> = ({
               </span>
             ) : (
               <form
-                onSubmit={(e) => {
+                onSubmit={async (e) => {
                   e.preventDefault();
-                  if (!email.trim()) return;
-                  trackEvent('newsletter_signup', { location: 'article_scroll_60' });
-                  setSubscribed(true);
+                  const clean = email.trim();
+                  if (!clean) return;
+                  setSubscribing(true);
+                  try {
+                    await addDoc(collection(db, 'newsletter'), {
+                      email: clean,
+                      source: `culture:${activeArticle.slug}`,
+                      createdAt: new Date().toISOString(),
+                    });
+                    trackEvent('newsletter_signup', { location: 'article_scroll_60' });
+                    setSubscribed(true);
+                    showToast('Shukran! Weekly heritage letter confirmed.', 'success');
+                  } catch {
+                    showToast('Unable to subscribe right now.', 'error');
+                  } finally {
+                    setSubscribing(false);
+                  }
                 }}
                 className="flex items-center gap-2"
               >
@@ -351,9 +376,10 @@ export const CultureHubPage: React.FC<CultureHubPageProps> = ({
                 />
                 <button
                   type="submit"
+                  disabled={subscribing}
                   className="px-3.5 py-2 rounded bg-[#D4A437] text-[#2A070C] text-xs font-semibold cursor-pointer whitespace-nowrap"
                 >
-                  Join
+                  {subscribing ? '...' : 'Join'}
                 </button>
                 <button
                   type="button"
