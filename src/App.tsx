@@ -15,6 +15,7 @@ import { CartDrawer } from './components/CartDrawer';
 import { ProductDetailModal } from './components/ProductDetailModal';
 import { AuthModal } from './components/auth/AuthModal';
 import { ProtectedAdminRoute, ProtectedCustomerRoute } from './components/auth/ProtectedRoute';
+import { CustomerChatWidget } from './components/CustomerChatWidget';
 import { HomePage } from './pages/HomePage';
 import { CultureHubPage } from './pages/CultureHubPage';
 import { LearnPage } from './pages/LearnPage';
@@ -368,6 +369,7 @@ const AppShellContent: React.FC = () => {
       />
 
       <AuthModal />
+      <CustomerChatWidget />
     </LayoutShell>
   );
 };

@@ -12,13 +12,17 @@ import {
 } from 'firebase/auth';
 import { doc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
 import { auth, db } from '../firebase';
-import { UserProfile, UserRole } from '../types/heritage';
+import { StaffPermissionKey, StaffPermissions, UserProfile, UserRole } from '../types/heritage';
 
 interface AuthContextValue {
   user: User | null;
   profile: UserProfile | null;
   loading: boolean;
   isAdmin: boolean;
+  isStaff: boolean;
+  isCustomer: boolean;
+  hasPortalAccess: boolean;
+  canAccess: (permission: StaffPermissionKey) => boolean;
   authModalOpen: boolean;
   authModalTab: 'login' | 'signup' | 'forgot';
   pendingRedirect: string | null;
@@ -61,6 +65,12 @@ function friendlyAuthError(err: unknown): string {
   }
 }
 
+function parseRole(raw: unknown): UserRole {
+  if (raw === 'admin') return 'admin';
+  if (raw === 'staff') return 'staff';
+  return 'customer';
+}
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
@@ -88,10 +98,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       name: String(data.name || ''),
       email: String(data.email || ''),
       phone: String(data.phone || ''),
-      role: data.role === 'admin' ? 'admin' : 'customer',
+      role: parseRole(data.role),
+      active: data.active !== false,
+      permissions:
+        data.permissions && typeof data.permissions === 'object'
+          ? (data.permissions as StaffPermissions)
+          : {},
       address: String(data.address || ''),
       wishlist: Array.isArray(data.wishlist) ? data.wishlist.map(String) : [],
       createdAt: String(data.createdAt || ''),
+      createdBy: data.createdBy ? String(data.createdBy) : undefined,
     };
   }, []);
 
@@ -106,8 +122,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       try {
         const userProf = await loadUserProfile(fbUser.uid);
-        if (!userProf) {
-          // Enforce rule: if no Firestore user doc exists, sign out gracefully
+        if (!userProf || (userProf.role === 'staff' && userProf.active === false)) {
+          if (userProf && userProf.role === 'staff' && userProf.active === false) {
+            await signOut(auth);
+          }
           setUser(null);
           setProfile(null);
         } else {
@@ -148,11 +166,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setProfile(null);
           throw new Error('Account not found. Please sign up.');
         }
+        if (userProf.role === 'staff' && userProf.active === false) {
+          await signOut(auth);
+          setUser(null);
+          setProfile(null);
+          throw new Error('Your account is deactivated.');
+        }
         setUser(cred.user);
         setProfile(userProf);
         return userProf.role;
       } catch (err) {
-        if (err instanceof Error && err.message === 'Account not found. Please sign up.') {
+        if (
+          err instanceof Error &&
+          (err.message === 'Account not found. Please sign up.' ||
+            err.message === 'Your account is deactivated.')
+        ) {
           throw err;
         }
         throw new Error(friendlyAuthError(err));
@@ -170,6 +198,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           email: email.trim(),
           phone: phone.trim(),
           role: 'customer' as const,
+          active: true,
           createdAt: new Date().toISOString(),
           address: '',
           wishlist: localWishlist,
@@ -206,7 +235,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         phone: payload.phone.trim(),
         address: payload.address.trim(),
       };
-      // Never pass role so Firestore security rules preventing role escalation remain intact
+      // Never pass role/active/permissions from customer account edits
       await updateDoc(doc(db, 'users', user.uid), clean);
       setProfile((prev) => (prev ? { ...prev, ...clean } : prev));
     },
@@ -241,7 +270,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         try {
           await updateDoc(doc(db, 'users', user.uid), { wishlist: next });
         } catch {
-          // Revert gracefully if offline
+          // Non-blocking
         }
       } else {
         setLocalWishlist(next);
@@ -261,13 +290,34 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (loaded) setProfile(loaded);
   }, [loadUserProfile, user]);
 
+  const isAdmin = profile?.role === 'admin';
+  const isStaff = profile?.role === 'staff' && profile?.active !== false;
+  const isCustomer = profile?.role === 'customer';
+  const hasPortalAccess = isAdmin || isStaff;
+
+  const canAccess = useCallback(
+    (permission: StaffPermissionKey): boolean => {
+      if (!profile) return false;
+      if (profile.role === 'admin') return true;
+      if (profile.role === 'staff' && profile.active !== false) {
+        return Boolean(profile.permissions?.[permission]);
+      }
+      return false;
+    },
+    [profile]
+  );
+
   return (
     <AuthContext.Provider
       value={{
         user,
         profile,
         loading,
-        isAdmin: profile?.role === 'admin',
+        isAdmin,
+        isStaff,
+        isCustomer,
+        hasPortalAccess,
+        canAccess,
         authModalOpen,
         authModalTab,
         pendingRedirect,

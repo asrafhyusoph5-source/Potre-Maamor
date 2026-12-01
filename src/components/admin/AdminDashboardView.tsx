@@ -12,7 +12,7 @@ import { AlertTriangle, Database, Package, ShoppingBag, TrendingUp, Users } from
 import { useAuth } from '../../contexts/AuthContext';
 import { useData } from '../../contexts/DataContext';
 import { useToast } from '../../contexts/ToastContext';
-import { seedInitialContentToFirestore } from '../../lib/adminUtils';
+import { formatFirestoreError, seedInitialContentToFirestore } from '../../lib/adminUtils';
 import { OrderRecord, UserProfile } from '../../types/heritage';
 import { AdminSection } from './AdminLayout';
 
@@ -31,7 +31,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   onNavigateSection,
   onRefreshAll,
 }) => {
-  const { profile } = useAuth();
+  const { profile, isAdmin, canAccess } = useAuth();
   const { allProducts, isSeeded, refreshData } = useData();
   const { showToast, confirm } = useToast();
   const [seeding, setSeeding] = useState(false);
@@ -53,7 +53,17 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   );
 
   const lowStockProducts = useMemo(
-    () => allProducts.filter((p) => (p.stock ?? 0) <= 5),
+    () =>
+      allProducts.filter((p) => {
+        const st = p.stock ?? 0;
+        const th = p.lowStockThreshold ?? 5;
+        return st <= th;
+      }),
+    [allProducts]
+  );
+
+  const outOfStockCount = useMemo(
+    () => allProducts.filter((p) => (p.stock ?? 0) <= 0).length,
     [allProducts]
   );
 
@@ -103,7 +113,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       await onRefreshAll();
       showToast('Site content imported into Firestore successfully!', 'success');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to import content.', 'error');
+      showToast(formatFirestoreError(err, 'import site content'), 'error');
     } finally {
       setSeeding(false);
     }
@@ -124,28 +134,30 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
 
   return (
     <div className="space-y-8">
-      {/* Seed Banner */}
-      <div className="p-5 rounded-xl border border-[#D4A437]/45 bg-[#4A0A12] text-[#FBF4E4] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2 text-xs font-semibold text-[#F2C96B] uppercase tracking-wider">
-            <Database className="w-4 h-4" />
-            <span>Firestore Content Sync</span>
+      {/* Seed Banner (Admin Only) */}
+      {isAdmin && (
+        <div className="p-5 rounded-xl border border-[#D4A437]/45 bg-[#4A0A12] text-[#FBF4E4] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2 text-xs font-semibold text-[#F2C96B] uppercase tracking-wider">
+              <Database className="w-4 h-4" />
+              <span>Firestore Content Sync</span>
+            </div>
+            <p className="text-sm text-[#F5EBD6]/90">
+              {isSeeded
+                ? 'Firestore collections are active. You can re-import default chapters, categories, products, gallery, glossary, suppliers, and settings anytime.'
+                : 'Your Firestore database is ready to be populated. Import the current site chapters, categories, products, gallery, and glossary in one click.'}
+            </p>
           </div>
-          <p className="text-sm text-[#F5EBD6]/90">
-            {isSeeded
-              ? 'Firestore collections are active. You can re-import default chapters, products, glossary, and settings anytime.'
-              : 'Your Firestore database is ready to be populated. Import the current site chapters, products, gallery, and glossary in one click.'}
-          </p>
+          <button
+            type="button"
+            disabled={seeding}
+            onClick={handleSeed}
+            className="px-4 py-2.5 rounded-md bg-[#D4A437] hover:bg-[#F2C96B] disabled:opacity-60 text-[#2A070C] text-xs font-bold whitespace-nowrap cursor-pointer shrink-0"
+          >
+            {seeding ? 'Importing...' : 'Import current site content into Firestore'}
+          </button>
         </div>
-        <button
-          type="button"
-          disabled={seeding}
-          onClick={handleSeed}
-          className="px-4 py-2.5 rounded-md bg-[#D4A437] hover:bg-[#F2C96B] disabled:opacity-60 text-[#2A070C] text-xs font-bold whitespace-nowrap cursor-pointer shrink-0"
-        >
-          {seeding ? 'Importing...' : 'Import current site content into Firestore'}
-        </button>
-      </div>
+      )}
 
       {/* 5 KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
@@ -193,14 +205,21 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
 
         <button
           type="button"
-          onClick={() => onNavigateSection('shop')}
+          onClick={() => onNavigateSection(canAccess('inventory') ? 'inventory' : 'shop')}
           className="text-left p-5 rounded-xl border border-[#D4A437]/40 bg-[#F5EBD6] dark:bg-[#33060C] hover:border-[#D4A437] cursor-pointer"
         >
           <div className="flex items-center justify-between text-xs text-[#5C3A3F] dark:text-[#F5EBD6]/70">
-            <span>Low-Stock Items</span>
+            <span>Stock Alerts</span>
             <AlertTriangle className="w-4 h-4 text-[#8B0F1F] dark:text-[#F2C96B]" />
           </div>
-          <p className="font-display text-2xl font-bold tabular-nums mt-2">{lowStockProducts.length}</p>
+          <p className="font-display text-2xl font-bold tabular-nums mt-2">
+            {lowStockProducts.length}
+            {outOfStockCount > 0 && (
+              <span className="text-xs font-sans font-semibold text-[#8B0F1F] dark:text-[#F2C96B] ml-2">
+                ({outOfStockCount} out)
+              </span>
+            )}
+          </p>
         </button>
       </div>
 
@@ -266,15 +285,26 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
 
           {lowStockProducts.length > 0 && (
             <div className="pt-4 border-t border-[#D4A437]/25 space-y-2">
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-[#8B0F1F] dark:text-[#F2C96B]">
-                Low-Stock Warnings (&le; 5)
-              </h3>
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-[#8B0F1F] dark:text-[#F2C96B]">
+                  Low &amp; Out-of-Stock Alerts
+                </h3>
+                {canAccess('inventory') && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigateSection('inventory')}
+                    className="text-[11px] font-semibold text-[#8B0F1F] dark:text-[#F2C96B] hover:underline cursor-pointer"
+                  >
+                    Open Inventory
+                  </button>
+                )}
+              </div>
               <ul className="space-y-1 text-xs">
-                {lowStockProducts.slice(0, 4).map((p) => (
-                  <li key={p.id} className="flex justify-between">
+                {lowStockProducts.slice(0, 5).map((p) => (
+                  <li key={p.id} className="flex justify-between gap-2">
                     <span className="truncate">{p.name}</span>
-                    <span className="tabular-nums font-semibold text-[#8B0F1F] dark:text-[#F2C96B]">
-                      {p.stock ?? 0} left
+                    <span className="tabular-nums font-semibold text-[#8B0F1F] dark:text-[#F2C96B] shrink-0">
+                      {(p.stock ?? 0) <= 0 ? 'Sold out' : `${p.stock} left`}
                     </span>
                   </li>
                 ))}

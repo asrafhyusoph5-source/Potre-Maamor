@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { doc, getDoc, runTransaction, setDoc } from 'firebase/firestore';
+import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { Minus, Plus, ShieldCheck, ShoppingBag, Tag, Trash2, X } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { db } from '../firebase';
 import { useAuth } from '../contexts/AuthContext';
 import { useData } from '../contexts/DataContext';
 import { useToast } from '../contexts/ToastContext';
+import { formatFirestoreError } from '../lib/adminUtils';
 import { CartItem, Coupon, OrderPaymentMethod, PageRoute } from '../types/heritage';
 import { trackEvent } from '../lib/analytics';
 import { resolveAssetUrl } from './HeritageImage';
@@ -30,7 +31,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   onNavigate,
 }) => {
   const { user, profile, openAuthModal } = useAuth();
-  const { settings, refreshData } = useData();
+  const { settings } = useData();
   const { showToast } = useToast();
   const navigate = useNavigate();
 
@@ -160,41 +161,14 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       paymentMethod,
       paymentStatus: 'unpaid' as const,
       status: 'pending' as const,
+      stockDeducted: false,
       notes: notes.trim(),
       createdAt: new Date().toISOString(),
     };
 
     try {
-      // Attempt atomic Firestore transaction to verify & decrement stock + create order
-      try {
-        await runTransaction(db, async (tx) => {
-          const prodUpdates: Array<{ ref: ReturnType<typeof doc>; nextStock: number }> = [];
-          for (const item of items) {
-            const pRef = doc(db, 'products', item.product.id);
-            const pSnap = await tx.get(pRef);
-            if (pSnap.exists()) {
-              const curStock = Number(pSnap.data().stock ?? 0);
-              if (curStock < item.quantity) {
-                throw new Error(`INSUFFICIENT_STOCK:${item.product.name}`);
-              }
-              prodUpdates.push({ ref: pRef, nextStock: curStock - item.quantity });
-            }
-          }
-          for (const upd of prodUpdates) {
-            tx.update(upd.ref, {
-              stock: upd.nextStock,
-              inStock: upd.nextStock > 0,
-            });
-          }
-          tx.set(orderRef, orderPayload);
-        });
-      } catch (txErr) {
-        if (txErr instanceof Error && txErr.message.startsWith('INSUFFICIENT_STOCK:')) {
-          throw new Error(`Sorry, "${txErr.message.split(':')[1]}" does not have enough stock remaining.`);
-        }
-        // If Firestore rules restrict customer writes on `products`, still create the pending order cleanly
-        await setDoc(orderRef, orderPayload);
-      }
+      // Customers write only to orders/{orderId}; stock is deducted by admin/staff upon confirming the order.
+      await setDoc(orderRef, orderPayload);
 
       onClearCart();
       setAppliedCoupon(null);
@@ -202,11 +176,10 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       setNotes('');
       setStep('bag');
       onClose();
-      refreshData();
       showToast(`Order ${orderId} placed successfully!`, 'success');
       navigate(`/order-confirmation/${orderId}`, { state: { order: { id: orderId, ...orderPayload } } });
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Unable to place order. Please try again.', 'error');
+      showToast(formatFirestoreError(err, 'place your order'), 'error');
     } finally {
       setPlacingOrder(false);
     }

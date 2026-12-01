@@ -1,19 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { deleteDoc, doc, setDoc, updateDoc } from 'firebase/firestore';
-import { Check, Download, Mail, MailOpen, Search, Trash2, X } from 'lucide-react';
+import { doc, setDoc } from 'firebase/firestore';
+import { Check, Download, Search, X } from 'lucide-react';
 import { db } from '../../firebase';
 import { useAuth } from '../../contexts/AuthContext';
 import { useData } from '../../contexts/DataContext';
 import { useToast } from '../../contexts/ToastContext';
-import { exportToCsv, logAdminActivity } from '../../lib/adminUtils';
-import {
-  ActivityLog,
-  ContactMessage,
-  NewsletterSubscriber,
-  OrderRecord,
-  SiteSettings,
-  UserProfile,
-} from '../../types/heritage';
+import { formatFirestoreError, exportToCsv, logAdminActivity } from '../../lib/adminUtils';
+import { OrderRecord, SiteSettings, UserProfile } from '../../types/heritage';
 
 export const AdminCustomersView: React.FC<{
   customers: UserProfile[];
@@ -187,198 +180,7 @@ export const AdminCustomersView: React.FC<{
   );
 };
 
-export const AdminMessagesView: React.FC<{
-  messages: ContactMessage[];
-  subscribers: NewsletterSubscriber[];
-  onRefresh: () => Promise<void>;
-}> = ({ messages, subscribers, onRefresh }) => {
-  const { profile } = useAuth();
-  const { showToast, confirm } = useToast();
-  const [tab, setTab] = useState<'messages' | 'newsletter'>('messages');
-
-  const toggleRead = async (msg: ContactMessage) => {
-    await updateDoc(doc(db, 'messages', msg.id), { read: !msg.read });
-    await onRefresh();
-    showToast(msg.read ? 'Marked as unread.' : 'Marked as read.', 'success');
-  };
-
-  const deleteMessage = async (msg: ContactMessage) => {
-    const ok = await confirm({
-      title: 'Delete Inquiry?',
-      message: `Delete message from ${msg.name}?`,
-      confirmLabel: 'Delete',
-      destructive: true,
-    });
-    if (!ok) return;
-    await deleteDoc(doc(db, 'messages', msg.id));
-    await logAdminActivity(profile?.email || 'admin', 'Deleted Contact Message', msg.email);
-    await onRefresh();
-    showToast('Message removed.', 'success');
-  };
-
-  const deleteSubscriber = async (sub: NewsletterSubscriber) => {
-    const ok = await confirm({
-      title: 'Remove Subscriber?',
-      message: `Unsubscribe ${sub.email}?`,
-      confirmLabel: 'Remove',
-      destructive: true,
-    });
-    if (!ok) return;
-    await deleteDoc(doc(db, 'newsletter', sub.id));
-    await onRefresh();
-    showToast('Subscriber removed.', 'success');
-  };
-
-  const exportSubscribers = () => {
-    exportToCsv(
-      'potre-maamor-newsletter-subscribers.csv',
-      ['Email', 'Source', 'Subscribed At'],
-      subscribers.map((s) => [s.email, s.source || 'website', s.createdAt])
-    );
-  };
-
-  const unreadCount = messages.filter((m) => !m.read).length;
-
-  return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex gap-2">
-          <button
-            type="button"
-            onClick={() => setTab('messages')}
-            className={`px-4 py-2 rounded-md text-xs font-semibold cursor-pointer ${
-              tab === 'messages'
-                ? 'bg-[#8B0F1F] text-[#FBF4E4]'
-                : 'bg-[#F5EBD6] dark:bg-[#3A080F] border border-[#D4A437]/40'
-            }`}
-          >
-            Contact Messages ({messages.length}) {unreadCount > 0 ? `· ${unreadCount} Unread` : ''}
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('newsletter')}
-            className={`px-4 py-2 rounded-md text-xs font-semibold cursor-pointer ${
-              tab === 'newsletter'
-                ? 'bg-[#8B0F1F] text-[#FBF4E4]'
-                : 'bg-[#F5EBD6] dark:bg-[#3A080F] border border-[#D4A437]/40'
-            }`}
-          >
-            Newsletter Subscribers ({subscribers.length})
-          </button>
-        </div>
-
-        {tab === 'newsletter' && (
-          <button
-            type="button"
-            onClick={exportSubscribers}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md border border-[#D4A437] text-xs font-semibold cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5" /> Export Subscribers CSV
-          </button>
-        )}
-      </div>
-
-      {tab === 'messages' ? (
-        messages.length === 0 ? (
-          <div className="p-8 rounded-xl border border-[#D4A437]/35 text-center text-xs opacity-75">
-            No contact inquiries received yet.
-          </div>
-        ) : (
-          <div className="space-y-4">
-            {messages.map((msg) => (
-              <div
-                key={msg.id}
-                className={`p-5 rounded-xl border bg-[#F5EBD6] dark:bg-[#33060C] space-y-3 ${
-                  msg.read ? 'border-[#D4A437]/30 opacity-85' : 'border-[#8B0F1F] dark:border-[#F2C96B]'
-                }`}
-              >
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-display text-base font-semibold">{msg.name}</span>
-                      <span className="text-[11px] uppercase px-2 py-0.5 rounded bg-[#4A0A12] text-[#F2C96B]">
-                        {msg.type}
-                      </span>
-                      {!msg.read && (
-                        <span className="text-[11px] font-bold text-[#8B0F1F] dark:text-[#F2C96B]">
-                          Unread
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-xs opacity-75">
-                      {msg.email}
-                      {msg.organization ? ` · ${msg.organization}` : ''} ·{' '}
-                      {new Date(msg.createdAt).toLocaleString()}
-                    </p>
-                  </div>
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => toggleRead(msg)}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded border border-[#D4A437]/45 text-xs cursor-pointer"
-                    >
-                      {msg.read ? <Mail className="w-3.5 h-3.5" /> : <MailOpen className="w-3.5 h-3.5" />}
-                      <span>{msg.read ? 'Mark Unread' : 'Mark Read'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => deleteMessage(msg)}
-                      className="p-1.5 rounded border border-[#8B0F1F]/40 text-[#8B0F1F] dark:text-[#F2C96B] cursor-pointer"
-                      aria-label="Delete message"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-                <p className="text-sm leading-relaxed">{msg.message}</p>
-              </div>
-            ))}
-          </div>
-        )
-      ) : subscribers.length === 0 ? (
-        <div className="p-8 rounded-xl border border-[#D4A437]/35 text-center text-xs opacity-75">
-          No newsletter subscribers yet.
-        </div>
-      ) : (
-        <div className="rounded-xl border border-[#D4A437]/40 bg-[#F5EBD6] dark:bg-[#33060C] overflow-x-auto">
-          <table className="w-full text-xs text-left">
-            <thead>
-              <tr className="border-b border-[#D4A437]/30 opacity-75">
-                <th className="py-3 px-4">Email</th>
-                <th className="py-3 px-4">Source</th>
-                <th className="py-3 px-4">Subscribed On</th>
-                <th className="py-3 px-4 text-right">Action</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#D4A437]/20">
-              {subscribers.map((s) => (
-                <tr key={s.id}>
-                  <td className="py-3 px-4 font-medium">{s.email}</td>
-                  <td className="py-3 px-4">{s.source || 'website'}</td>
-                  <td className="py-3 px-4 tabular-nums">
-                    {s.createdAt ? new Date(s.createdAt).toLocaleDateString() : '—'}
-                  </td>
-                  <td className="py-3 px-4 text-right">
-                    <button
-                      type="button"
-                      onClick={() => deleteSubscriber(s)}
-                      className="p-1.5 rounded border border-[#8B0F1F]/40 text-[#8B0F1F] dark:text-[#F2C96B] cursor-pointer"
-                      aria-label="Remove subscriber"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </div>
-  );
-};
-
-export const AdminSettingsView: React.FC<{ activityLogs: ActivityLog[] }> = ({ activityLogs }) => {
+export const AdminSettingsView: React.FC = () => {
   const { profile } = useAuth();
   const { settings, refreshData } = useData();
   const { showToast } = useToast();
@@ -395,11 +197,16 @@ export const AdminSettingsView: React.FC<{ activityLogs: ActivityLog[] }> = ({ a
     setSaving(true);
     try {
       await setDoc(doc(db, 'settings', 'site'), form);
-      await logAdminActivity(profile?.email || 'admin', 'Updated Site Settings', 'settings/site');
+      await logAdminActivity(
+        profile?.email || 'admin',
+        'Updated Site Settings',
+        'settings/site',
+        profile?.name
+      );
       await refreshData();
       showToast('Site settings updated live.', 'success');
-    } catch {
-      showToast('Failed to save site settings.', 'error');
+    } catch (err) {
+      showToast(formatFirestoreError(err, 'save site settings'), 'error');
     } finally {
       setSaving(false);
     }
@@ -591,27 +398,6 @@ export const AdminSettingsView: React.FC<{ activityLogs: ActivityLog[] }> = ({ a
           <span>{saving ? 'Saving Settings...' : 'Save Site Settings'}</span>
         </button>
       </form>
-
-      {/* Activity Log */}
-      <div className="p-6 rounded-xl border border-[#D4A437]/40 bg-[#F5EBD6] dark:bg-[#33060C] space-y-4">
-        <h3 className="font-display text-lg text-[#8B0F1F] dark:text-[#F2C96B]">Admin Activity Log</h3>
-        {activityLogs.length === 0 ? (
-          <p className="text-xs opacity-75">No admin actions recorded yet.</p>
-        ) : (
-          <ul className="divide-y divide-[#D4A437]/25 text-xs max-h-72 overflow-y-auto">
-            {activityLogs.slice(0, 30).map((log) => (
-              <li key={log.id} className="py-2.5 flex flex-wrap justify-between gap-2">
-                <span>
-                  <strong className="text-[#8B0F1F] dark:text-[#F2C96B]">{log.action}</strong> — {log.target}
-                </span>
-                <span className="opacity-70 tabular-nums">
-                  {log.actorEmail} · {new Date(log.createdAt).toLocaleString()}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
     </div>
   );
 };

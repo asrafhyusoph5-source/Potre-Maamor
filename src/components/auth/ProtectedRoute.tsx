@@ -27,10 +27,10 @@ export const ProtectedCustomerRoute: React.FC<{ children: React.ReactNode }> = (
 };
 
 export const ProtectedAdminRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { user, profile, loading } = useAuth();
+  const { user, profile, loading, hasPortalAccess } = useAuth();
 
   if (loading) return <AuthLoadingScreen />;
-  if (!user || !profile || profile.role !== 'admin') {
+  if (!user || !profile || !hasPortalAccess) {
     return <Navigate to="/" replace />;
   }
   return <>{children}</>;

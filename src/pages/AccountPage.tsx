@@ -360,7 +360,10 @@ export const WishlistPage: React.FC<{
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-            {savedProducts.map((product) => (
+            {savedProducts.map((product) => {
+              const stockCount = typeof product.stock === 'number' ? product.stock : product.inStock ? 10 : 0;
+              const outOfStock = stockCount <= 0;
+              return (
               <div
                 key={product.id}
                 className="rounded-xl overflow-hidden border border-[#D4A437]/35 bg-[#F5EBD6] dark:bg-[#33060C] flex flex-col justify-between"
@@ -391,11 +394,12 @@ export const WishlistPage: React.FC<{
                   <div className="flex gap-2">
                     <button
                       type="button"
+                      disabled={outOfStock}
                       onClick={() => onQuickAdd(product)}
-                      className="flex-1 inline-flex items-center justify-center gap-1.5 py-2.5 rounded-md bg-[#8B0F1F] text-[#FBF4E4] text-xs font-semibold cursor-pointer"
+                      className="flex-1 inline-flex items-center justify-center gap-1.5 py-2.5 rounded-md bg-[#8B0F1F] disabled:opacity-50 text-[#FBF4E4] text-xs font-semibold cursor-pointer"
                     >
                       <ShoppingBag className="w-3.5 h-3.5" />
-                      <span>Add to Bag</span>
+                      <span>{outOfStock ? 'Sold out' : 'Add to Bag'}</span>
                     </button>
                     <button
                       type="button"
@@ -407,7 +411,8 @@ export const WishlistPage: React.FC<{
                   </div>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

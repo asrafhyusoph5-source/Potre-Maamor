@@ -423,7 +423,10 @@ export const HomePage: React.FC<HomePageProps> = ({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-            {featuredCollection.map((product) => (
+            {featuredCollection.map((product) => {
+              const stockCount = typeof product.stock === 'number' ? product.stock : product.inStock ? 10 : 0;
+              const outOfStock = stockCount <= 0;
+              return (
               <div
                 key={product.id}
                 className="group flex flex-col rounded-xl overflow-hidden border border-[#D4A437]/35 bg-[#FBF4E4] dark:bg-[#3A080F] transition-transform duration-200 hover:-translate-y-0.5"
@@ -467,15 +470,17 @@ export const HomePage: React.FC<HomePageProps> = ({
                     </button>
                     <button
                       type="button"
+                      disabled={outOfStock}
                       onClick={() => onQuickAdd(product)}
-                      className="w-full py-2.5 rounded-md bg-[#8B0F1F] hover:bg-[#6E0B18] text-[#FBF4E4] text-xs font-semibold border border-[#D4A437]/50 transition-colors cursor-pointer"
+                      className="w-full py-2.5 rounded-md bg-[#8B0F1F] hover:bg-[#6E0B18] disabled:opacity-50 text-[#FBF4E4] text-xs font-semibold border border-[#D4A437]/50 transition-colors cursor-pointer"
                     >
-                      {t.labels.addToBag}
+                      {outOfStock ? 'Sold out' : t.labels.addToBag}
                     </button>
                   </div>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       </section>

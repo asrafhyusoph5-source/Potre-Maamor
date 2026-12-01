@@ -20,21 +20,16 @@ export const ShopPage: React.FC<ShopPageProps> = ({
   onToggleWishlist,
   onNavigate,
 }) => {
-  const { products, settings } = useData();
-  const [category, setCategory] = useState<'All' | ProductCategory>('All');
+  const { products, activeCategories, settings } = useData();
+  const [category, setCategory] = useState<string>('All');
   const [sortBy, setSortBy] = useState<'featured' | 'price-asc' | 'price-desc'>('featured');
   const [search, setSearch] = useState('');
   const [savedOnly, setSavedOnly] = useState(false);
 
-  const categories: Array<'All' | ProductCategory> = [
-    'All',
-    'Clothing',
-    'Arts',
-    'Perfume & Attar',
-    'Handmade Soap',
-    'Home Decor',
-    'Gifts & Bundles',
-  ];
+  const categories = useMemo(
+    () => ['All', ...activeCategories.map((c) => c.name)],
+    [activeCategories]
+  );
 
   const effectivePrice = (p: Product) =>
     typeof p.salePricePhp === 'number' && p.salePricePhp > 0 && p.salePricePhp < p.pricePhp
@@ -166,6 +161,7 @@ export const ShopPage: React.FC<ShopPageProps> = ({
                 product.salePricePhp > 0 &&
                 product.salePricePhp < product.pricePhp;
               const stockCount = typeof product.stock === 'number' ? product.stock : product.inStock ? 10 : 0;
+              const threshold = typeof product.lowStockThreshold === 'number' ? product.lowStockThreshold : 5;
               const outOfStock = stockCount <= 0;
 
               return (
@@ -202,8 +198,8 @@ export const ShopPage: React.FC<ShopPageProps> = ({
                       <div className="flex items-center justify-between gap-2 text-[11px] uppercase tracking-wider text-[#8B0F1F] dark:text-[#F2C96B]">
                         <span>{product.category}</span>
                         {outOfStock ? (
-                          <span className="text-[#8B0F1F] dark:text-[#F2C96B] font-semibold">Out of Stock</span>
-                        ) : stockCount <= 5 ? (
+                          <span className="text-[#8B0F1F] dark:text-[#F2C96B] font-semibold">Sold out</span>
+                        ) : stockCount <= threshold ? (
                           <span className="text-[#B45309] dark:text-[#F2C96B] font-semibold">Only {stockCount} left</span>
                         ) : product.badge ? (
                           <span className="text-[#1E7F74] dark:text-[#F2C96B] font-semibold">{product.badge}</span>
@@ -255,7 +251,7 @@ export const ShopPage: React.FC<ShopPageProps> = ({
                           onClick={() => onQuickAdd(product)}
                           className="flex-1 py-2.5 rounded-md bg-[#8B0F1F] hover:bg-[#6E0B18] disabled:opacity-50 text-[#FBF4E4] text-xs font-semibold border border-[#D4A437]/50 cursor-pointer"
                         >
-                          {outOfStock ? 'Out of Stock' : 'Add to Bag'}
+                          {outOfStock ? 'Sold out' : 'Add to Bag'}
                         </button>
                       </div>
                     </div>

@@ -22,6 +22,14 @@ export type ProductCategory =
   | 'Home Decor'
   | 'Gifts & Bundles';
 
+export interface ShopCategory {
+  id: string;
+  name: string;
+  slug: string;
+  order: number;
+  active: boolean;
+}
+
 export interface InlineGlossaryHint {
   term: string;
   pronunciation: string;
@@ -75,6 +83,7 @@ export interface GlossaryTerm {
 export interface ProductVariant {
   label: string;
   options: string[];
+  stockByOption?: Record<string, number>;
 }
 
 export interface Product {
@@ -82,6 +91,8 @@ export interface Product {
   slug: string;
   name: string;
   category: ProductCategory | string;
+  categoryId?: string;
+  needsCategory?: boolean;
   pricePhp: number;
   salePricePhp?: number | null;
   image: string;
@@ -101,6 +112,11 @@ export interface Product {
   cultureLinkLabel: string;
   inStock: boolean;
   stock?: number;
+  sku?: string;
+  costPrice?: number;
+  lowStockThreshold?: number;
+  reorderLevel?: number;
+  updatedAt?: string;
   featured?: boolean;
   published?: boolean;
   isBundle?: boolean;
@@ -155,7 +171,21 @@ export interface CartItem {
   quantity: number;
 }
 
-export type UserRole = 'customer' | 'admin';
+export type UserRole = 'customer' | 'staff' | 'admin';
+
+export type StaffPermissionKey =
+  | 'dashboard'
+  | 'culture'
+  | 'gallery'
+  | 'shop'
+  | 'inventory'
+  | 'orders'
+  | 'customers'
+  | 'messages'
+  | 'sales'
+  | 'reports';
+
+export type StaffPermissions = Partial<Record<StaffPermissionKey, boolean>>;
 
 export interface UserProfile {
   uid: string;
@@ -163,9 +193,12 @@ export interface UserProfile {
   email: string;
   phone: string;
   role: UserRole;
+  active?: boolean;
+  permissions?: StaffPermissions;
   address: string;
   wishlist: string[];
   createdAt: string;
+  createdBy?: string;
 }
 
 export type OrderStatus =
@@ -204,6 +237,7 @@ export interface OrderRecord {
   paymentMethod: OrderPaymentMethod;
   paymentStatus: 'unpaid' | 'paid';
   status: OrderStatus;
+  stockDeducted?: boolean;
   notes?: string;
   internalNotes?: string;
   createdAt: string;
@@ -251,6 +285,7 @@ export interface Coupon {
 export interface ActivityLog {
   id: string;
   actorEmail: string;
+  actorName?: string;
   action: string;
   target: string;
   createdAt: string;
@@ -275,4 +310,84 @@ export interface SiteSettings {
   bankInstructions: string;
   returnPolicyText: string;
   maintenanceMode: boolean;
+}
+
+export type ConversationStatus = 'unassigned' | 'assigned' | 'resolved';
+
+export interface Conversation {
+  id: string;
+  customerId: string;
+  customerName: string;
+  customerEmail: string;
+  status: ConversationStatus;
+  assignedTo: string | null;
+  assignedToName: string | null;
+  assignedToRole: UserRole | null;
+  createdAt: string;
+  lastMessageAt: string;
+  lastMessageText: string;
+  unreadForStaff: number;
+  unreadForCustomer: number;
+  conversationNumber: number;
+  closedAt?: string;
+  resolvedBy?: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  senderId: string;
+  senderName: string;
+  senderRole: UserRole | 'system';
+  text: string;
+  createdAt: string;
+}
+
+export interface ConversationNote {
+  id: string;
+  authorId: string;
+  authorName: string;
+  text: string;
+  createdAt: string;
+}
+
+export interface CannedReply {
+  id: string;
+  title: string;
+  text: string;
+  category?: string;
+  createdAt: string;
+}
+
+export type StockMovementReason =
+  | 'Restock'
+  | 'Damaged'
+  | 'Returned'
+  | 'Correction'
+  | 'Lost'
+  | 'Manual sale'
+  | 'Order Confirmed'
+  | 'Order Cancelled';
+
+export interface StockMovement {
+  id: string;
+  productId: string;
+  productName: string;
+  variant: string;
+  change: number;
+  before: number;
+  after: number;
+  reason: StockMovementReason | string;
+  note: string;
+  byUid: string;
+  byName: string;
+  createdAt: string;
+}
+
+export interface Supplier {
+  id: string;
+  name: string;
+  location: string;
+  contact: string;
+  notes: string;
+  createdAt: string;
 }

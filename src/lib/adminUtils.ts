@@ -4,12 +4,61 @@ import { CULTURE_ARTICLES } from '../data/articles';
 import { GLOSSARY_TERMS } from '../data/glossary';
 import { PRODUCTS } from '../data/products';
 import { GALLERY_ITEMS, VOICES_OF_LANAO } from '../data/quizAndGallery';
-import { DEFAULT_DOCUMENTARIES, DEFAULT_SITE_SETTINGS } from '../contexts/DataContext';
+import { DEFAULT_CATEGORIES, DEFAULT_DOCUMENTARIES, DEFAULT_SITE_SETTINGS } from '../contexts/DataContext';
+import { StaffPermissionKey, StaffPermissions } from '../types/heritage';
 
-export async function logAdminActivity(actorEmail: string, action: string, target: string) {
+export const ALL_PERMISSION_KEYS: Array<{ key: StaffPermissionKey; label: string }> = [
+  { key: 'dashboard', label: 'Dashboard' },
+  { key: 'culture', label: 'Culture' },
+  { key: 'gallery', label: 'Gallery' },
+  { key: 'shop', label: 'Shop & Categories' },
+  { key: 'inventory', label: 'Inventory' },
+  { key: 'orders', label: 'Orders' },
+  { key: 'customers', label: 'Customers' },
+  { key: 'messages', label: 'Messages' },
+  { key: 'sales', label: 'Sales' },
+  { key: 'reports', label: 'Reports' },
+];
+
+export const PERMISSION_PRESETS: Array<{ label: string; keys: StaffPermissionKey[] }> = [
+  { label: 'Message Agent', keys: ['messages'] },
+  { label: 'Inventory Clerk', keys: ['inventory'] },
+  { label: 'Content Editor', keys: ['culture', 'gallery'] },
+  { label: 'Order Fulfillment', keys: ['orders', 'customers'] },
+  { label: 'Shop Manager', keys: ['shop', 'inventory', 'orders', 'messages'] },
+];
+
+export function buildPermissionsObject(keys: StaffPermissionKey[]): StaffPermissions {
+  const perms: StaffPermissions = {};
+  ALL_PERMISSION_KEYS.forEach(({ key }) => {
+    perms[key] = keys.includes(key);
+  });
+  return perms;
+}
+
+export function formatFirestoreError(err: unknown, actionDescription: string): string {
+  const code = (err as { code?: string })?.code || '';
+  const msg = err instanceof Error ? err.message : '';
+  if (
+    code === 'permission-denied' ||
+    msg.toLowerCase().includes('missing or insufficient permissions') ||
+    msg.toLowerCase().includes('permission_denied')
+  ) {
+    return `Permission denied while trying to ${actionDescription}. Check your account role permissions or Firestore security rules.`;
+  }
+  return msg || `Failed to ${actionDescription}.`;
+}
+
+export async function logAdminActivity(
+  actorEmail: string,
+  action: string,
+  target: string,
+  actorName?: string
+) {
   try {
     await addDoc(collection(db, 'activity'), {
       actorEmail,
+      actorName: actorName || actorEmail,
       action,
       target,
       createdAt: new Date().toISOString(),
@@ -41,6 +90,13 @@ export function exportToCsv(filename: string, headers: string[], rows: Array<Arr
 
 export async function seedInitialContentToFirestore(actorEmail: string) {
   const batch = writeBatch(db);
+  const now = new Date().toISOString();
+
+  DEFAULT_CATEGORIES.forEach((cat) => {
+    batch.set(doc(db, 'categories', cat.id), cat);
+  });
+
+  const catLookup = new Map(DEFAULT_CATEGORIES.map((c) => [c.name, c.id]));
 
   CULTURE_ARTICLES.forEach((chapter, idx) => {
     batch.set(doc(db, 'chapters', chapter.id), {
@@ -52,10 +108,19 @@ export async function seedInitialContentToFirestore(actorEmail: string) {
   });
 
   PRODUCTS.forEach((product, idx) => {
+    const categoryId = catLookup.get(product.category) || 'cat-clothing';
+    const baseStock = product.inStock ? 14 : 0;
     batch.set(doc(db, 'products', product.id), {
       ...product,
+      categoryId,
+      needsCategory: false,
       images: [product.image],
-      stock: product.inStock ? 14 : 0,
+      stock: baseStock,
+      sku: `PM-${String(idx + 1).padStart(3, '0')}`,
+      costPrice: Math.round(product.pricePhp * 0.55),
+      lowStockThreshold: 5,
+      reorderLevel: 8,
+      updatedAt: now,
       featured: idx < 4,
       published: true,
       isBundle: product.category === 'Gifts & Bundles',
@@ -90,7 +155,6 @@ export async function seedInitialContentToFirestore(actorEmail: string) {
 
   batch.set(doc(db, 'settings', 'site'), DEFAULT_SITE_SETTINGS);
 
-  // Sample active coupon
   batch.set(doc(db, 'coupons', 'RANAO10'), {
     code: 'RANAO10',
     type: 'percent',
@@ -99,6 +163,40 @@ export async function seedInitialContentToFirestore(actorEmail: string) {
     active: true,
   });
 
+  batch.set(doc(db, 'suppliers', 'sup-lumbayanague'), {
+    name: 'Lumbayanague Women Weavers Guild',
+    location: 'Lumbayanague, Lanao del Sur',
+    contact: '+63 917 555 0101',
+    notes: 'Primary cooperative for handwoven langkit and malong a landap.',
+    createdAt: now,
+  });
+
+  batch.set(doc(db, 'suppliers', 'sup-tugaya'), {
+    name: 'Tugaya Brass & Woodcraft Foundry',
+    location: 'Tugaya, Lanao del Sur',
+    contact: '+63 917 555 0102',
+    notes: 'Lost-wax bronze casting, kendi vessels, and carved okir plaques.',
+    createdAt: now,
+  });
+
+  batch.set(doc(db, 'cannedReplies', 'canned-greeting'), {
+    title: 'Warm Maranao Greeting',
+    category: 'General',
+    text: 'Assalamu Alaikum! Thank you for reaching out to Potre Maamor. How may we help you today?',
+    createdAt: now,
+  });
+
+  batch.set(doc(db, 'cannedReplies', 'canned-shipping'), {
+    title: 'Shipping & Dispatch Lead Time',
+    category: 'Orders',
+    text: 'In-stock pieces dispatch within 2–4 business days. Complimentary Philippine shipping applies on orders ₱3,500 and above.',
+    createdAt: now,
+  });
+
   await batch.commit();
-  await logAdminActivity(actorEmail, 'Seeded Initial Site Content', 'chapters, products, gallery, glossary, settings');
+  await logAdminActivity(
+    actorEmail,
+    'Seeded Initial Site Content',
+    'categories, chapters, products, gallery, glossary, suppliers, cannedReplies, settings'
+  );
 }

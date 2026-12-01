@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { collection, doc, getDoc, getDocs } from 'firebase/firestore';
 import { db } from '../firebase';
 import { CULTURE_ARTICLES } from '../data/articles';
@@ -11,9 +11,19 @@ import {
   GalleryItem,
   GlossaryTerm,
   Product,
+  ShopCategory,
   SiteSettings,
   VoiceStory,
 } from '../types/heritage';
+
+export const DEFAULT_CATEGORIES: ShopCategory[] = [
+  { id: 'cat-clothing', name: 'Clothing', slug: 'clothing', order: 1, active: true },
+  { id: 'cat-arts', name: 'Arts', slug: 'arts', order: 2, active: true },
+  { id: 'cat-attar', name: 'Perfume & Attar', slug: 'perfume-attar', order: 3, active: true },
+  { id: 'cat-soap', name: 'Handmade Soap', slug: 'handmade-soap', order: 4, active: true },
+  { id: 'cat-decor', name: 'Home Decor', slug: 'home-decor', order: 5, active: true },
+  { id: 'cat-gifts', name: 'Gifts & Bundles', slug: 'gifts-bundles', order: 6, active: true },
+];
 
 export const DEFAULT_DOCUMENTARIES: DocumentarySlot[] = [
   {
@@ -66,14 +76,18 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   gcashInstructions: 'Send payment to GCash 0917-555-0148 (Potre Maamor Heritage Atelier) and keep your reference number.',
   bankInstructions: 'BPI Account # 0045-8921-12 · Account Name: Potre Maamor Heritage Atelier.',
   returnPolicyText:
-    'Unused, unworn textiles and home pieces in original condition may be exchanged or returned within 14 days of delivery. Opened alcohol-free attars and unwrapped botanical soaps cannot be returned unless damaged in transit.',
+    'Unused, unworn textiles and home pieces in original condition may be exchanged or returned within 14 days of delivery. Opened alcohol-free attar flacons and unwrapped botanical soaps cannot be returned unless damaged in transit.',
   maintenanceMode: false,
 };
+
+const defaultCatByName = new Map(DEFAULT_CATEGORIES.map((c) => [c.name, c.id]));
 
 interface DataContextValue {
   loading: boolean;
   chapters: CultureArticle[];
   allChapters: CultureArticle[];
+  categories: ShopCategory[];
+  activeCategories: ShopCategory[];
   products: Product[];
   allProducts: Product[];
   gallery: GalleryItem[];
@@ -92,9 +106,16 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [allChapters, setAllChapters] = useState<CultureArticle[]>(
     CULTURE_ARTICLES.map((c, idx) => ({ ...c, order: idx + 1, published: true }))
   );
-  const [allProducts, setAllProducts] = useState<Product[]>(
+  const [categories, setCategories] = useState<ShopCategory[]>(DEFAULT_CATEGORIES);
+  const [rawProducts, setRawProducts] = useState<Product[]>(
     PRODUCTS.map((p, idx) => ({
       ...p,
+      categoryId: defaultCatByName.get(p.category) || 'cat-clothing',
+      needsCategory: false,
+      sku: `PM-${String(idx + 1).padStart(3, '0')}`,
+      costPrice: Math.round(p.pricePhp * 0.55),
+      lowStockThreshold: 5,
+      reorderLevel: 8,
       stock: p.inStock ? 14 : 0,
       featured: idx < 4,
       published: true,
@@ -114,9 +135,10 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const refreshData = useCallback(async () => {
     setLoading(true);
     try {
-      const [chapSnap, prodSnap, galSnap, voiceSnap, docSnap, glossSnap, setSnap] =
+      const [chapSnap, catSnap, prodSnap, galSnap, voiceSnap, docSnap, glossSnap, setSnap] =
         await Promise.all([
           getDocs(collection(db, 'chapters')),
+          getDocs(collection(db, 'categories')),
           getDocs(collection(db, 'products')),
           getDocs(collection(db, 'gallery')),
           getDocs(collection(db, 'voices')),
@@ -134,10 +156,17 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setAllChapters(rows);
       }
 
+      if (!catSnap.empty) {
+        seededFlag = true;
+        const catRows = catSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ShopCategory, 'id'>) }));
+        catRows.sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
+        setCategories(catRows);
+      }
+
       if (!prodSnap.empty) {
         seededFlag = true;
         const rows = prodSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Product, 'id'>) }));
-        setAllProducts(rows);
+        setRawProducts(rows);
       }
 
       if (!galSnap.empty) {
@@ -172,7 +201,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       setIsSeeded(seededFlag);
     } catch {
-      // Fallback gracefully to bundled cultural seed content so unauthenticated / unseeded renders stay intact
+      // Fallback gracefully to bundled cultural seed content
     } finally {
       setLoading(false);
     }
@@ -182,8 +211,47 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     refreshData();
   }, [refreshData]);
 
+  // Resolve category name dynamically from categoryId so renaming a category updates everywhere
+  const allProducts = useMemo(() => {
+    const catMap = new Map(categories.map((c) => [c.id, c]));
+    return rawProducts.map((p) => {
+      if (p.needsCategory || p.categoryId === '') {
+        return { ...p, category: 'N/A', needsCategory: true };
+      }
+      if (p.categoryId && catMap.has(p.categoryId)) {
+        const matched = catMap.get(p.categoryId)!;
+        return { ...p, category: matched.name, needsCategory: false };
+      }
+      if (!p.categoryId && p.category) {
+        const byName = categories.find((c) => c.name === p.category);
+        if (byName) {
+          return { ...p, categoryId: byName.id, category: byName.name, needsCategory: false };
+        }
+      }
+      return p;
+    });
+  }, [categories, rawProducts]);
+
+  const activeCategories = useMemo(
+    () => categories.filter((c) => c.active !== false),
+    [categories]
+  );
+
   const chapters = allChapters.filter((c) => c.published !== false);
-  const products = allProducts.filter((p) => p.published !== false);
+
+  // Hide unpublished products and products needing category from public shop
+  const products = useMemo(() => {
+    const activeCatIds = new Set(activeCategories.map((c) => c.id));
+    return allProducts.filter((p) => {
+      if (p.published === false) return false;
+      if (p.needsCategory || !p.categoryId) return false;
+      if (categories.length > 0 && !activeCatIds.has(p.categoryId)) {
+        // If category exists in categories and is inactive, hide from public shop
+        if (categories.some((c) => c.id === p.categoryId)) return false;
+      }
+      return true;
+    });
+  }, [activeCategories, allProducts, categories]);
 
   return (
     <DataContext.Provider
@@ -191,6 +259,8 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         loading,
         chapters,
         allChapters,
+        categories,
+        activeCategories,
         products,
         allProducts,
         gallery,

@@ -1,15 +1,17 @@
-import React, { useMemo, useState } from 'react';
-import { doc, updateDoc } from 'firebase/firestore';
+import React, { useEffect, useMemo, useState } from 'react';
+import { collection, doc, getDoc, updateDoc, writeBatch } from 'firebase/firestore';
 import { Printer, Search, X } from 'lucide-react';
 import { db } from '../../firebase';
 import { useAuth } from '../../contexts/AuthContext';
+import { useData } from '../../contexts/DataContext';
 import { useToast } from '../../contexts/ToastContext';
-import { logAdminActivity } from '../../lib/adminUtils';
-import { OrderRecord, OrderStatus } from '../../types/heritage';
+import { formatFirestoreError, logAdminActivity } from '../../lib/adminUtils';
+import { OrderRecord, OrderStatus, Product } from '../../types/heritage';
 
 interface AdminOrdersViewProps {
   orders: OrderRecord[];
   onRefresh: () => Promise<void>;
+  initialSearch?: string;
 }
 
 const ALL_STATUSES: OrderStatus[] = [
@@ -21,16 +23,29 @@ const ALL_STATUSES: OrderStatus[] = [
   'cancelled',
 ];
 
-export const AdminOrdersView: React.FC<AdminOrdersViewProps> = ({ orders, onRefresh }) => {
-  const { profile } = useAuth();
+const FULFILLED_STOCK_STATUSES: OrderStatus[] = ['confirmed', 'packed', 'shipped', 'delivered'];
+
+export const AdminOrdersView: React.FC<AdminOrdersViewProps> = ({
+  orders,
+  onRefresh,
+  initialSearch = '',
+}) => {
+  const { user, profile } = useAuth();
+  const { refreshData } = useData();
   const { showToast } = useToast();
 
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(initialSearch);
   const [statusFilter, setStatusFilter] = useState<'all' | OrderStatus>('all');
   const [dateFilter, setDateFilter] = useState('');
   const [selectedOrder, setSelectedOrder] = useState<OrderRecord | null>(null);
   const [internalNotes, setInternalNotes] = useState('');
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (initialSearch) {
+      setSearch(initialSearch);
+    }
+  }, [initialSearch]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -53,24 +68,134 @@ export const AdminOrdersView: React.FC<AdminOrdersViewProps> = ({ orders, onRefr
   };
 
   const handleUpdateOrder = async (
-    orderId: string,
+    order: OrderRecord,
     patch: Partial<Pick<OrderRecord, 'status' | 'paymentStatus' | 'internalNotes'>>
   ) => {
     setSaving(true);
+    const now = new Date().toISOString();
+
     try {
-      await updateDoc(doc(db, 'orders', orderId), patch);
-      await logAdminActivity(
-        profile?.email || 'admin',
-        'Updated Order',
-        `${orderId}: ${JSON.stringify(patch)}`
-      );
-      await onRefresh();
-      if (selectedOrder && selectedOrder.id === orderId) {
-        setSelectedOrder({ ...selectedOrder, ...patch });
+      const nextStatus = patch.status ?? order.status;
+      const shouldDeductStock =
+        patch.status !== undefined &&
+        !order.stockDeducted &&
+        FULFILLED_STOCK_STATUSES.includes(nextStatus);
+
+      const shouldRestoreStock =
+        patch.status === 'cancelled' && order.stockDeducted === true;
+
+      if (shouldDeductStock || shouldRestoreStock) {
+        // Aggregate item quantities per productId in case multiple variants of same product exist
+        const qtyByProduct = new Map<string, number>();
+        order.items.forEach((item) => {
+          qtyByProduct.set(item.productId, (qtyByProduct.get(item.productId) || 0) + item.qty);
+        });
+
+        const productMap = new Map<string, Product>();
+        for (const pid of qtyByProduct.keys()) {
+          const pSnap = await getDoc(doc(db, 'products', pid));
+          if (pSnap.exists()) {
+            productMap.set(pid, { id: pSnap.id, ...(pSnap.data() as Omit<Product, 'id'>) });
+          }
+        }
+
+        if (shouldDeductStock) {
+          for (const [pid, neededQty] of qtyByProduct.entries()) {
+            const prod = productMap.get(pid);
+            if (!prod) {
+              showToast(`Cannot confirm: product (${pid}) no longer exists in catalog.`, 'error');
+              setSaving(false);
+              return;
+            }
+            const avail = typeof prod.stock === 'number' ? prod.stock : 0;
+            if (avail < neededQty) {
+              showToast(
+                `Insufficient stock for "${prod.name}": ${avail} available, ${neededQty} ordered.`,
+                'error'
+              );
+              setSaving(false);
+              return;
+            }
+          }
+        }
+
+        const batch = writeBatch(db);
+        const runningStock = new Map<string, number>();
+        productMap.forEach((p, pid) => {
+          runningStock.set(pid, typeof p.stock === 'number' ? p.stock : 0);
+        });
+
+        order.items.forEach((item) => {
+          const prod = productMap.get(item.productId);
+          if (!prod) return;
+          const before = runningStock.get(item.productId) ?? 0;
+          const delta = shouldDeductStock ? -item.qty : item.qty;
+          const after = Math.max(0, before + delta);
+          runningStock.set(item.productId, after);
+
+          batch.set(doc(collection(db, 'stockMovements')), {
+            productId: item.productId,
+            productName: item.name,
+            variant: item.variant || 'Standard',
+            change: delta,
+            before,
+            after,
+            reason: shouldDeductStock ? 'Order Confirmed' : 'Order Cancelled',
+            note: `Order ${order.id}`,
+            byUid: user?.uid || '',
+            byName: profile?.name || profile?.email || 'Staff',
+            createdAt: now,
+          });
+        });
+
+        // Update each product using strictly allowed inventory keys only
+        for (const [pid, finalStock] of runningStock.entries()) {
+          batch.update(doc(db, 'products', pid), {
+            stock: finalStock,
+            updatedAt: now,
+          });
+        }
+
+        const orderPatch = {
+          ...patch,
+          stockDeducted: shouldDeductStock ? true : false,
+        };
+        batch.update(doc(db, 'orders', order.id), orderPatch);
+        await batch.commit();
+
+        await logAdminActivity(
+          profile?.email || 'staff',
+          shouldDeductStock ? 'Confirmed Order & Deducted Stock' : 'Cancelled Order & Restored Stock',
+          `${order.id} -> ${nextStatus}`,
+          profile?.name
+        );
+
+        await Promise.all([onRefresh(), refreshData()]);
+        if (selectedOrder && selectedOrder.id === order.id) {
+          setSelectedOrder({ ...selectedOrder, ...orderPatch });
+        }
+        showToast(
+          shouldDeductStock
+            ? 'Order confirmed and stock deducted.'
+            : 'Order cancelled and stock restored.',
+          'success'
+        );
+      } else {
+        await updateDoc(doc(db, 'orders', order.id), patch);
+        await logAdminActivity(
+          profile?.email || 'staff',
+          'Updated Order',
+          `${order.id}: ${JSON.stringify(patch)}`,
+          profile?.name
+        );
+        await onRefresh();
+        if (selectedOrder && selectedOrder.id === order.id) {
+          setSelectedOrder({ ...selectedOrder, ...patch });
+        }
+        showToast('Order updated.', 'success');
       }
-      showToast('Order updated.', 'success');
-    } catch {
-      showToast('Failed to update order.', 'error');
+    } catch (err) {
+      showToast(formatFirestoreError(err, 'update order'), 'error');
     } finally {
       setSaving(false);
     }
@@ -91,7 +216,7 @@ export const AdminOrdersView: React.FC<AdminOrdersViewProps> = ({ orders, onRefr
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search order ID, name, phone..."
+              placeholder="Search order ID, name, email, phone..."
               className="w-full pl-9 pr-3 py-2 rounded border border-[#D4A437]/45 bg-white dark:bg-[#1A0306] text-xs"
             />
           </div>
@@ -152,7 +277,14 @@ export const AdminOrdersView: React.FC<AdminOrdersViewProps> = ({ orders, onRefr
                       {o.paymentStatus}
                     </strong>
                   </td>
-                  <td className="py-3 px-4 capitalize font-semibold">{o.status}</td>
+                  <td className="py-3 px-4 capitalize font-semibold">
+                    {o.status}
+                    {o.stockDeducted && (
+                      <span className="ml-1.5 text-[10px] font-normal px-1.5 py-0.5 rounded bg-[#1E7F74]/20 text-[#1E7F74]">
+                        Stock deducted
+                      </span>
+                    )}
+                  </td>
                   <td className="py-3 px-4 text-right font-bold tabular-nums">
                     ₱{o.total.toLocaleString()}
                   </td>
@@ -222,6 +354,10 @@ export const AdminOrdersView: React.FC<AdminOrdersViewProps> = ({ orders, onRefr
                   <p>Date: {new Date(selectedOrder.createdAt).toLocaleString()}</p>
                   <p>Payment: {selectedOrder.paymentMethod}</p>
                   <p>Payment Status: <strong className="uppercase">{selectedOrder.paymentStatus}</strong></p>
+                  <p>
+                    Stock Sync:{' '}
+                    <strong>{selectedOrder.stockDeducted ? 'Deducted from inventory' : 'Pending confirmation'}</strong>
+                  </p>
                   {selectedOrder.notes && <p>Customer Note: {selectedOrder.notes}</p>}
                 </div>
               </div>
@@ -264,7 +400,7 @@ export const AdminOrdersView: React.FC<AdminOrdersViewProps> = ({ orders, onRefr
                       disabled={saving}
                       value={selectedOrder.status}
                       onChange={(e) =>
-                        handleUpdateOrder(selectedOrder.id, {
+                        handleUpdateOrder(selectedOrder, {
                           status: e.target.value as OrderStatus,
                         })
                       }
@@ -283,7 +419,7 @@ export const AdminOrdersView: React.FC<AdminOrdersViewProps> = ({ orders, onRefr
                       type="button"
                       disabled={saving}
                       onClick={() =>
-                        handleUpdateOrder(selectedOrder.id, {
+                        handleUpdateOrder(selectedOrder, {
                           paymentStatus:
                             selectedOrder.paymentStatus === 'paid' ? 'unpaid' : 'paid',
                         })
@@ -314,7 +450,7 @@ export const AdminOrdersView: React.FC<AdminOrdersViewProps> = ({ orders, onRefr
                       type="button"
                       disabled={saving}
                       onClick={() =>
-                        handleUpdateOrder(selectedOrder.id, { internalNotes })
+                        handleUpdateOrder(selectedOrder, { internalNotes })
                       }
                       className="px-4 py-2 rounded border border-[#D4A437] font-semibold cursor-pointer"
                     >

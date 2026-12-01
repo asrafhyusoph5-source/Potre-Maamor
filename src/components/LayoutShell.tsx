@@ -35,7 +35,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
-  const { user, profile, isAdmin, openAuthModal, logout, wishlist } = useAuth();
+  const { user, profile, isAdmin, hasPortalAccess, openAuthModal, logout, wishlist } = useAuth();
   const { settings } = useData();
   const routerNavigate = useNavigate();
 
@@ -220,7 +220,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({
                       <p className="text-xs font-semibold truncate">{profile.name}</p>
                       <p className="text-[11px] text-[#5C3A3F] dark:text-[#F5EBD6]/70 truncate">{profile.email}</p>
                     </div>
-                    {isAdmin && (
+                    {hasPortalAccess && (
                       <button
                         type="button"
                         role="menuitem"
@@ -231,7 +231,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({
                         className="w-full flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-[#8B0F1F] dark:text-[#F2C96B] hover:bg-[#8B0F1F]/10 cursor-pointer"
                       >
                         <Shield className="w-3.5 h-3.5" />
-                        <span>Admin Dashboard</span>
+                        <span>{isAdmin ? 'Admin Dashboard' : 'Staff Portal'}</span>
                       </button>
                     )}
                     <button

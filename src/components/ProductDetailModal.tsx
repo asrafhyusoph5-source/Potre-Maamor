@@ -94,6 +94,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
     product.salePricePhp < product.pricePhp;
 
   const stockCount = typeof product.stock === 'number' ? product.stock : product.inStock ? 10 : 0;
+  const threshold = typeof product.lowStockThreshold === 'number' ? product.lowStockThreshold : 5;
   const outOfStock = stockCount <= 0;
 
   const handleSubmitReview = async (e: React.FormEvent) => {
@@ -207,8 +208,8 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   </span>
                 )}
                 {outOfStock ? (
-                  <span className="text-xs font-semibold text-[#8B0F1F] dark:text-[#F2C96B]">Out of stock</span>
-                ) : stockCount <= 5 ? (
+                  <span className="text-xs font-semibold text-[#8B0F1F] dark:text-[#F2C96B]">Sold out</span>
+                ) : stockCount <= threshold ? (
                   <span className="text-xs font-semibold text-[#B45309] dark:text-[#F2C96B]">
                     Only {stockCount} left
                   </span>
@@ -260,7 +261,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                 }}
                 className="flex-1 py-3 px-5 rounded-md bg-[#8B0F1F] hover:bg-[#6E0B18] disabled:opacity-50 text-[#FBF4E4] font-semibold text-sm border border-[#D4A437] transition-colors cursor-pointer"
               >
-                {outOfStock ? 'Currently Out of Stock' : 'Add to Heritage Bag'}
+                {outOfStock ? 'Sold out' : 'Add to Heritage Bag'}
               </button>
               <button
                 type="button"

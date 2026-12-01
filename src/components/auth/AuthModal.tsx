@@ -43,7 +43,7 @@ export const AuthModal: React.FC = () => {
       const role = await login(email, password);
       closeAuthModal();
       showToast('Assalamu Alaikum! Welcome back.', 'success');
-      if (role === 'admin') {
+      if (role === 'admin' || role === 'staff') {
         navigate('/admin');
       } else if (pendingRedirect) {
         navigate(pendingRedirect);
