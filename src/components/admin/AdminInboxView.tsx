@@ -55,6 +55,7 @@ interface AdminInboxViewProps {
   customers: UserProfile[];
   onRefresh: () => Promise<void>;
   onNavigateOrdersForCustomer: (customerQuery: string) => void;
+  initialSearch?: string;
 }
 
 export const AdminInboxView: React.FC<AdminInboxViewProps> = ({
@@ -64,6 +65,7 @@ export const AdminInboxView: React.FC<AdminInboxViewProps> = ({
   customers,
   onRefresh,
   onNavigateOrdersForCustomer,
+  initialSearch = '',
 }) => {
   const { user, profile, isAdmin } = useAuth();
   const { showToast, confirm } = useToast();
@@ -76,8 +78,15 @@ export const AdminInboxView: React.FC<AdminInboxViewProps> = ({
   const [convFilter, setConvFilter] = useState<
     'all' | 'unassigned' | 'mine' | 'assigned' | 'resolved'
   >('all');
-  const [convSearch, setConvSearch] = useState('');
+  const [convSearch, setConvSearch] = useState(initialSearch);
   const [selectedConvId, setSelectedConvId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (initialSearch) {
+      setTab('chats');
+      setConvSearch(initialSearch);
+    }
+  }, [initialSearch]);
 
   const [threadMsgs, setThreadMsgs] = useState<ChatMessage[]>([]);
   const [msgLimit, setMsgLimit] = useState(50);

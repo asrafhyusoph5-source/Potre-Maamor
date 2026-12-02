@@ -11,6 +11,7 @@ export const AuthModal: React.FC = () => {
     pendingRedirect,
     closeAuthModal,
     login,
+    loginWithGoogle,
     signup,
     resetPassword,
   } = useAuth();
@@ -91,6 +92,25 @@ export const AuthModal: React.FC = () => {
       showToast('Password reset link sent to your email.', 'success');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to send reset email.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleGoogleSignIn = async () => {
+    setErrorMsg('');
+    setSubmitting(true);
+    try {
+      const role = await loginWithGoogle();
+      closeAuthModal();
+      showToast('Assalamu Alaikum! Signed in with Google.', 'success');
+      if (role === 'admin' || role === 'staff') {
+        navigate('/admin');
+      } else if (pendingRedirect) {
+        navigate(pendingRedirect);
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to sign in with Google.');
     } finally {
       setSubmitting(false);
     }
@@ -245,6 +265,27 @@ export const AuthModal: React.FC = () => {
               >
                 {submitting ? 'Signing in...' : 'Log in'}
               </button>
+
+              <div className="relative flex items-center py-1">
+                <div className="flex-grow border-t border-[#D4A437]/30" />
+                <span className="px-3 text-[11px] uppercase tracking-wider text-[#5C3A3F] dark:text-[#F5EBD6]/70">or</span>
+                <div className="flex-grow border-t border-[#D4A437]/30" />
+              </div>
+
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={handleGoogleSignIn}
+                className="w-full py-2.5 px-4 rounded-md bg-white dark:bg-[#1A0306] hover:bg-[#F5EBD6] dark:hover:bg-[#3A0A10] disabled:opacity-60 text-[#2A070C] dark:text-[#FBF4E4] font-semibold text-sm border border-[#D4A437]/60 flex items-center justify-center gap-2.5 transition-colors cursor-pointer"
+              >
+                <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                  <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z" />
+                  <path fill="#34A853" d="M12 24c3.3 0 6.08-1.09 8.1-2.96l-3.88-3.05c-1.1.74-2.5 1.18-4.22 1.18-3.24 0-5.99-2.19-6.97-5.14H1.02v3.14C3.03 21.15 7.21 24 12 24z" />
+                  <path fill="#FBBC05" d="M5.03 14.03c-.25-.74-.39-1.53-.39-2.34s.14-1.6.39-2.34V6.21H1.02C.37 7.51 0 8.97 0 10.5s.37 2.99 1.02 4.29l4.01-2.76z" />
+                  <path fill="#EA4335" d="M12 4.75c1.79 0 3.4.62 4.67 1.82l3.5-3.5C18.07 1.19 15.3 0 12 0 7.21 0 3.03 2.85 1.02 6.83l4.01 3.14C6.01 6.94 8.76 4.75 12 4.75z" />
+                </svg>
+                <span>Continue with Google</span>
+              </button>
             </form>
           )}
 
@@ -339,6 +380,27 @@ export const AuthModal: React.FC = () => {
                 className="w-full py-3 rounded-md bg-[#8B0F1F] hover:bg-[#6E0B18] disabled:opacity-60 text-[#FBF4E4] font-semibold text-sm border border-[#D4A437] transition-colors cursor-pointer"
               >
                 {submitting ? 'Creating account...' : 'Sign up'}
+              </button>
+
+              <div className="relative flex items-center py-1">
+                <div className="flex-grow border-t border-[#D4A437]/30" />
+                <span className="px-3 text-[11px] uppercase tracking-wider text-[#5C3A3F] dark:text-[#F5EBD6]/70">or</span>
+                <div className="flex-grow border-t border-[#D4A437]/30" />
+              </div>
+
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={handleGoogleSignIn}
+                className="w-full py-2.5 px-4 rounded-md bg-white dark:bg-[#1A0306] hover:bg-[#F5EBD6] dark:hover:bg-[#3A0A10] disabled:opacity-60 text-[#2A070C] dark:text-[#FBF4E4] font-semibold text-sm border border-[#D4A437]/60 flex items-center justify-center gap-2.5 transition-colors cursor-pointer"
+              >
+                <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                  <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z" />
+                  <path fill="#34A853" d="M12 24c3.3 0 6.08-1.09 8.1-2.96l-3.88-3.05c-1.1.74-2.5 1.18-4.22 1.18-3.24 0-5.99-2.19-6.97-5.14H1.02v3.14C3.03 21.15 7.21 24 12 24z" />
+                  <path fill="#FBBC05" d="M5.03 14.03c-.25-.74-.39-1.53-.39-2.34s.14-1.6.39-2.34V6.21H1.02C.37 7.51 0 8.97 0 10.5s.37 2.99 1.02 4.29l4.01-2.76z" />
+                  <path fill="#EA4335" d="M12 4.75c1.79 0 3.4.62 4.67 1.82l3.5-3.5C18.07 1.19 15.3 0 12 0 7.21 0 3.03 2.85 1.02 6.83l4.01 3.14C6.01 6.94 8.76 4.75 12 4.75z" />
+                </svg>
+                <span>Continue with Google</span>
               </button>
             </form>
           )}

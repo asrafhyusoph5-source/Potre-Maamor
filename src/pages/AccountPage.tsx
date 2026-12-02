@@ -1,17 +1,42 @@
 import React, { useEffect, useState } from 'react';
 import { collection, getDocs, query, where } from 'firebase/firestore';
-import { CheckCircle2, Heart, Lock, Package, ShoppingBag, User } from 'lucide-react';
+import {
+  Edit2,
+  ExternalLink,
+  Heart,
+  Lock,
+  MapPin,
+  Package,
+  Plus,
+  ShoppingBag,
+  Star,
+  Trash2,
+  User,
+} from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { db } from '../firebase';
 import { useAuth } from '../contexts/AuthContext';
 import { useData } from '../contexts/DataContext';
 import { useToast } from '../contexts/ToastContext';
+import {
+  buildGoogleMapsLink,
+  clearAddressDraft,
+  formatOrderAddress,
+} from '../lib/addressUtils';
 import { OrderRecord, OrderStatus, PageRoute, Product } from '../types/heritage';
 import { HeritageImage } from '../components/HeritageImage';
+import { LeafletMapView } from '../components/LeafletMapView';
 
 export const MyAccountPage: React.FC = () => {
-  const { profile, updateAccountDetails, changeUserPassword } = useAuth();
-  const { showToast } = useToast();
+  const {
+    profile,
+    updateAccountDetails,
+    changeUserPassword,
+    setDefaultCustomerAddress,
+    deleteCustomerAddress,
+  } = useAuth();
+  const { showToast, confirm } = useToast();
+  const navigate = useNavigate();
 
   const [name, setName] = useState(profile?.name || '');
   const [phone, setPhone] = useState(profile?.phone || '');
@@ -30,6 +55,8 @@ export const MyAccountPage: React.FC = () => {
       setAddress(profile.address);
     }
   }, [profile]);
+
+  const savedAddresses = profile?.addresses || [];
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -68,6 +95,30 @@ export const MyAccountPage: React.FC = () => {
     }
   };
 
+  const handleDeleteAddress = async (addrId: string, label: string) => {
+    const ok = await confirm({
+      title: 'Remove Saved Address?',
+      message: `Are you sure you want to remove your saved "${label}" delivery address?`,
+      confirmLabel: 'Remove',
+    });
+    if (!ok) return;
+    try {
+      await deleteCustomerAddress(addrId);
+      showToast('Address removed.', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to remove address.', 'error');
+    }
+  };
+
+  const handleSetDefault = async (addrId: string) => {
+    try {
+      await setDefaultCustomerAddress(addrId);
+      showToast('Default delivery address updated.', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to update default address.', 'error');
+    }
+  };
+
   return (
     <div className="bg-[#FBF4E4] dark:bg-[#230408] min-h-screen">
       <section className="bg-[#4A0A12] text-[#FBF4E4] px-4 sm:px-6 py-10 border-b border-[#D4A437]/30">
@@ -77,115 +128,239 @@ export const MyAccountPage: React.FC = () => {
         </div>
       </section>
 
-      <div className="max-w-5xl mx-auto px-4 sm:px-6 py-10 grid grid-cols-1 lg:grid-cols-12 gap-8">
-        <form
-          onSubmit={handleSaveProfile}
-          className="lg:col-span-7 p-6 sm:p-8 rounded-xl border border-[#D4A437]/40 bg-[#F5EBD6] dark:bg-[#33060C] space-y-4"
-        >
-          <div className="flex items-center gap-2 text-[#8B0F1F] dark:text-[#F2C96B]">
-            <User className="w-5 h-5" />
-            <h2 className="font-display text-xl">Personal &amp; Shipping Information</h2>
-          </div>
-          <div>
-            <label className="block text-xs font-medium mb-1" htmlFor="acc-email">Email</label>
-            <input
-              id="acc-email"
-              disabled
-              value={profile?.email || ''}
-              className="w-full px-3 py-2.5 rounded border border-[#D4A437]/30 bg-white/50 dark:bg-[#1A0306]/50 text-sm opacity-75"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium mb-1" htmlFor="acc-name">Full Name</label>
-            <input
-              id="acc-name"
-              required
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              className="w-full px-3 py-2.5 rounded border border-[#D4A437]/45 bg-white dark:bg-[#1A0306] text-sm"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium mb-1" htmlFor="acc-phone">Phone Number</label>
-            <input
-              id="acc-phone"
-              required
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              className="w-full px-3 py-2.5 rounded border border-[#D4A437]/45 bg-white dark:bg-[#1A0306] text-sm"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium mb-1" htmlFor="acc-address">Default Shipping Address</label>
-            <textarea
-              id="acc-address"
-              rows={3}
-              value={address}
-              onChange={(e) => setAddress(e.target.value)}
-              placeholder="Street, Barangay, City / Province, Postal Code"
-              className="w-full px-3 py-2.5 rounded border border-[#D4A437]/45 bg-white dark:bg-[#1A0306] text-sm"
-            />
-          </div>
-          <button
-            type="submit"
-            disabled={savingProfile}
-            className="px-6 py-2.5 rounded-md bg-[#8B0F1F] hover:bg-[#6E0B18] text-[#FBF4E4] text-xs font-semibold border border-[#D4A437] cursor-pointer"
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 py-10 space-y-8">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+          <form
+            onSubmit={handleSaveProfile}
+            className="lg:col-span-7 p-6 sm:p-8 rounded-xl border border-[#D4A437]/40 bg-[#F5EBD6] dark:bg-[#33060C] space-y-4"
           >
-            {savingProfile ? 'Saving...' : 'Save Changes'}
-          </button>
-        </form>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-[#8B0F1F] dark:text-[#F2C96B]">
+                <User className="w-5 h-5" />
+                <h2 className="font-display text-xl">Personal Information</h2>
+              </div>
+              <span className="px-2.5 py-0.5 rounded bg-[#4A0A12] text-[#F2C96B] text-[10px] font-semibold uppercase tracking-wider">
+                {profile?.authProvider === 'google' ? 'Google Sign-In' : 'Email / Password'}
+              </span>
+            </div>
 
-        <form
-          onSubmit={handlePasswordChange}
-          className="lg:col-span-5 p-6 sm:p-8 rounded-xl border border-[#D4A437]/40 bg-[#F5EBD6] dark:bg-[#33060C] space-y-4 h-fit"
-        >
-          <div className="flex items-center gap-2 text-[#8B0F1F] dark:text-[#F2C96B]">
-            <Lock className="w-5 h-5" />
-            <h2 className="font-display text-xl">Change Password</h2>
+            <div>
+              <label className="block text-xs font-medium mb-1" htmlFor="acc-email">Email</label>
+              <input
+                id="acc-email"
+                disabled
+                value={profile?.email || ''}
+                className="w-full px-3 py-2.5 rounded border border-[#D4A437]/30 bg-white/50 dark:bg-[#1A0306]/50 text-sm opacity-75"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1" htmlFor="acc-name">Full Name</label>
+              <input
+                id="acc-name"
+                required
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                className="w-full px-3 py-2.5 rounded border border-[#D4A437]/45 bg-white dark:bg-[#1A0306] text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1" htmlFor="acc-phone">Phone Number</label>
+              <input
+                id="acc-phone"
+                required
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                className="w-full px-3 py-2.5 rounded border border-[#D4A437]/45 bg-white dark:bg-[#1A0306] text-sm"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={savingProfile}
+              className="px-6 py-2.5 rounded-md bg-[#8B0F1F] hover:bg-[#6E0B18] text-[#FBF4E4] text-xs font-semibold border border-[#D4A437] cursor-pointer"
+            >
+              {savingProfile ? 'Saving...' : 'Save Changes'}
+            </button>
+          </form>
+
+          <div className="lg:col-span-5 p-6 sm:p-8 rounded-xl border border-[#D4A437]/40 bg-[#F5EBD6] dark:bg-[#33060C] space-y-4 h-fit">
+            <div className="flex items-center gap-2 text-[#8B0F1F] dark:text-[#F2C96B]">
+              <Lock className="w-5 h-5" />
+              <h2 className="font-display text-xl">Security &amp; Sign-In</h2>
+            </div>
+
+            {profile?.authProvider === 'google' ? (
+              <div className="p-4 rounded-lg bg-[#FBF4E4] dark:bg-[#230408] border border-[#D4A437]/35 text-xs space-y-2">
+                <p className="font-semibold text-[#8B0F1F] dark:text-[#F2C96B]">
+                  Managed by Google Account
+                </p>
+                <p className="leading-relaxed opacity-85">
+                  You sign in with Google ({profile.email}). Password management and 2-step verification are handled directly through your Google Account settings.
+                </p>
+              </div>
+            ) : (
+              <form onSubmit={handlePasswordChange} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-medium mb-1" htmlFor="pw-cur">Current Password</label>
+                  <input
+                    id="pw-cur"
+                    type="password"
+                    required
+                    value={currentPw}
+                    onChange={(e) => setCurrentPw(e.target.value)}
+                    className="w-full px-3 py-2.5 rounded border border-[#D4A437]/45 bg-white dark:bg-[#1A0306] text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium mb-1" htmlFor="pw-new">New Password</label>
+                  <input
+                    id="pw-new"
+                    type="password"
+                    required
+                    minLength={6}
+                    value={newPw}
+                    onChange={(e) => setNewPw(e.target.value)}
+                    className="w-full px-3 py-2.5 rounded border border-[#D4A437]/45 bg-white dark:bg-[#1A0306] text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium mb-1" htmlFor="pw-confirm">Confirm New Password</label>
+                  <input
+                    id="pw-confirm"
+                    type="password"
+                    required
+                    minLength={6}
+                    value={confirmPw}
+                    onChange={(e) => setConfirmPw(e.target.value)}
+                    className="w-full px-3 py-2.5 rounded border border-[#D4A437]/45 bg-white dark:bg-[#1A0306] text-sm"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={savingPw}
+                  className="w-full py-2.5 rounded-md border border-[#D4A437] text-[#8B0F1F] dark:text-[#F2C96B] hover:bg-[#8B0F1F]/10 text-xs font-semibold cursor-pointer"
+                >
+                  {savingPw ? 'Updating...' : 'Update Password'}
+                </button>
+              </form>
+            )}
           </div>
-          <div>
-            <label className="block text-xs font-medium mb-1" htmlFor="pw-cur">Current Password</label>
-            <input
-              id="pw-cur"
-              type="password"
-              required
-              value={currentPw}
-              onChange={(e) => setCurrentPw(e.target.value)}
-              className="w-full px-3 py-2.5 rounded border border-[#D4A437]/45 bg-white dark:bg-[#1A0306] text-sm"
-            />
+        </div>
+
+        {/* Saved Shipping Addresses (Max 5) */}
+        <section className="p-6 sm:p-8 rounded-xl border border-[#D4A437]/40 bg-[#F5EBD6] dark:bg-[#33060C] space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-2 text-[#8B0F1F] dark:text-[#F2C96B]">
+                <MapPin className="w-5 h-5" />
+                <h2 className="font-display text-xl">Saved Shipping Addresses</h2>
+              </div>
+              <p className="text-xs text-[#5C3A3F] dark:text-[#F5EBD6]/75 mt-0.5">
+                Store up to 5 pinned Philippine delivery addresses ({savedAddresses.length}/5 used).
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={savedAddresses.length >= 5}
+              onClick={() => {
+                clearAddressDraft();
+                navigate('/checkout/address?mode=new&returnTo=/account');
+              }}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-[#8B0F1F] hover:bg-[#6E0B18] disabled:opacity-50 text-[#FBF4E4] text-xs font-semibold border border-[#D4A437] cursor-pointer"
+            >
+              <Plus className="w-4 h-4 text-[#F2C96B]" />
+              <span>Add Address</span>
+            </button>
           </div>
-          <div>
-            <label className="block text-xs font-medium mb-1" htmlFor="pw-new">New Password</label>
-            <input
-              id="pw-new"
-              type="password"
-              required
-              minLength={6}
-              value={newPw}
-              onChange={(e) => setNewPw(e.target.value)}
-              className="w-full px-3 py-2.5 rounded border border-[#D4A437]/45 bg-white dark:bg-[#1A0306] text-sm"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium mb-1" htmlFor="pw-confirm">Confirm New Password</label>
-            <input
-              id="pw-confirm"
-              type="password"
-              required
-              minLength={6}
-              value={confirmPw}
-              onChange={(e) => setConfirmPw(e.target.value)}
-              className="w-full px-3 py-2.5 rounded border border-[#D4A437]/45 bg-white dark:bg-[#1A0306] text-sm"
-            />
-          </div>
-          <button
-            type="submit"
-            disabled={savingPw}
-            className="w-full py-2.5 rounded-md border border-[#D4A437] text-[#8B0F1F] dark:text-[#F2C96B] hover:bg-[#8B0F1F]/10 text-xs font-semibold cursor-pointer"
-          >
-            {savingPw ? 'Updating...' : 'Update Password'}
-          </button>
-        </form>
+
+          {savedAddresses.length === 0 ? (
+            <div className="p-8 rounded-lg border border-dashed border-[#D4A437]/50 bg-[#FBF4E4]/60 dark:bg-[#230408]/60 text-center space-y-2">
+              <p className="text-sm font-semibold">No pinned shipping addresses yet</p>
+              <p className="text-xs opacity-75">
+                Save your delivery address with an exact map pin for one-tap checkout.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {savedAddresses.map((addr) => (
+                <article
+                  key={addr.id}
+                  className="p-4 rounded-xl border border-[#D4A437]/40 bg-[#FBF4E4] dark:bg-[#230408] flex flex-col justify-between gap-3 text-xs"
+                >
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <span className="px-2 py-0.5 rounded bg-[#8B0F1F] text-[#F2C96B] text-[10px] font-semibold uppercase tracking-wider">
+                          {addr.label}
+                        </span>
+                        {addr.isDefault && (
+                          <span className="px-2 py-0.5 rounded bg-[#1E7F74] text-[#FBF4E4] text-[10px] font-semibold uppercase tracking-wider">
+                            Default
+                          </span>
+                        )}
+                      </div>
+                      <a
+                        href={buildGoogleMapsLink(addr.lat, addr.lng)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#8B0F1F] dark:text-[#F2C96B] hover:underline"
+                      >
+                        <span>Google Maps</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    </div>
+
+                    <p className="font-semibold text-sm">{addr.recipient}</p>
+                    <p className="opacity-80">{addr.phone}</p>
+                    <p className="opacity-90 leading-relaxed">{addr.fullText}</p>
+                    {addr.landmark && (
+                      <p className="text-[11px] opacity-75">Landmark: {addr.landmark}</p>
+                    )}
+
+                    <LeafletMapView
+                      lat={addr.lat}
+                      lng={addr.lng}
+                      zoom={15}
+                      interactive={false}
+                      heightClass="h-28"
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#D4A437]/25">
+                    {!addr.isDefault && (
+                      <button
+                        type="button"
+                        onClick={() => handleSetDefault(addr.id)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-[#D4A437]/55 font-semibold hover:bg-[#8B0F1F]/10 cursor-pointer"
+                      >
+                        <Star className="w-3 h-3" />
+                        <span>Set Default</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clearAddressDraft();
+                        navigate(`/checkout/address?editId=${encodeURIComponent(addr.id)}&returnTo=/account`);
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-[#D4A437]/55 font-semibold hover:bg-[#8B0F1F]/10 cursor-pointer"
+                    >
+                      <Edit2 className="w-3 h-3" />
+                      <span>Edit</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteAddress(addr.id, addr.label)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-[#8B0F1F]/40 text-[#8B0F1F] dark:text-[#F2C96B] font-semibold hover:bg-[#8B0F1F]/10 cursor-pointer ml-auto"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>Delete</span>
+                    </button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
       </div>
     </div>
   );
@@ -250,6 +425,7 @@ export const MyOrdersPage: React.FC = () => {
         ) : (
           orders.map((order) => {
             const currentIdx = STATUS_STEPS.indexOf(order.status);
+            const shipAddr = formatOrderAddress(order.shippingAddress);
             return (
               <article
                 key={order.id}
@@ -263,6 +439,9 @@ export const MyOrdersPage: React.FC = () => {
                     <p className="text-xs text-[#5C3A3F] dark:text-[#F5EBD6]/75">
                       {new Date(order.createdAt).toLocaleDateString()} · {order.paymentMethod} · Payment: {order.paymentStatus}
                     </p>
+                    {shipAddr && (
+                      <p className="text-[11px] opacity-80 mt-0.5">Ship to: {shipAddr}</p>
+                    )}
                   </div>
                   <div className="text-right tabular-nums">
                     <p className="font-bold text-lg text-[#8B0F1F] dark:text-[#F2C96B]">

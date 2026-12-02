@@ -24,6 +24,9 @@ import { ShopPage } from './pages/ShopPage';
 import { AboutPage, ContactPage, LegalPage } from './pages/SecondaryPages';
 import { MyAccountPage, MyOrdersPage, WishlistPage } from './pages/AccountPage';
 import { OrderConfirmationPage } from './pages/OrderConfirmationPage';
+import { CheckoutPage } from './pages/CheckoutPage';
+import { CheckoutAddressPage } from './pages/CheckoutAddressPage';
+import { CheckoutAddressMapPage } from './pages/CheckoutAddressMapPage';
 import { AdminPage } from './pages/AdminPage';
 
 function getPageRouteFromPath(pathname: string): PageRoute {
@@ -37,6 +40,7 @@ function getPageRouteFromPath(pathname: string): PageRoute {
   if (pathname.startsWith('/account')) return 'account';
   if (pathname.startsWith('/orders') || pathname.startsWith('/order-confirmation')) return 'orders';
   if (pathname.startsWith('/wishlist')) return 'wishlist';
+  if (pathname.startsWith('/checkout')) return 'checkout';
   if (pathname.startsWith('/admin')) return 'admin';
   return 'home';
 }
@@ -339,6 +343,12 @@ const AppShellContent: React.FC = () => {
           }
         />
         <Route
+          path="/checkout"
+          element={<CheckoutPage items={cart} onClearCart={() => setCart([])} />}
+        />
+        <Route path="/checkout/address" element={<CheckoutAddressPage />} />
+        <Route path="/checkout/address/map" element={<CheckoutAddressMapPage />} />
+        <Route
           path="/order-confirmation/:orderId"
           element={
             <ProtectedCustomerRoute>
@@ -364,7 +374,6 @@ const AppShellContent: React.FC = () => {
         items={cart}
         onUpdateQty={handleUpdateQty}
         onRemoveItem={handleRemoveItem}
-        onClearCart={() => setCart([])}
         onNavigate={handleNavigate}
       />
 

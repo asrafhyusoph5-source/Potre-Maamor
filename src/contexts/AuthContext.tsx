@@ -1,18 +1,27 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import {
   EmailAuthProvider,
+  GoogleAuthProvider,
   User,
   createUserWithEmailAndPassword,
   onAuthStateChanged,
   reauthenticateWithCredential,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
+  signInWithPopup,
   signOut,
   updatePassword,
 } from 'firebase/auth';
 import { doc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
 import { auth, db } from '../firebase';
-import { StaffPermissionKey, StaffPermissions, UserProfile, UserRole } from '../types/heritage';
+import {
+  AuthProviderType,
+  ShippingAddress,
+  StaffPermissionKey,
+  StaffPermissions,
+  UserProfile,
+  UserRole,
+} from '../types/heritage';
 
 interface AuthContextValue {
   user: User | null;
@@ -29,10 +38,14 @@ interface AuthContextValue {
   openAuthModal: (tab?: 'login' | 'signup' | 'forgot', redirectAfter?: string | null) => void;
   closeAuthModal: () => void;
   login: (email: string, password: string) => Promise<UserRole>;
+  loginWithGoogle: () => Promise<UserRole>;
   signup: (payload: { name: string; email: string; phone: string; password: string }) => Promise<void>;
   resetPassword: (email: string) => Promise<void>;
   logout: () => Promise<void>;
   updateAccountDetails: (payload: { name: string; phone: string; address: string }) => Promise<void>;
+  saveCustomerAddress: (address: ShippingAddress) => Promise<ShippingAddress>;
+  setDefaultCustomerAddress: (addressId: string) => Promise<void>;
+  deleteCustomerAddress: (addressId: string) => Promise<void>;
   changeUserPassword: (currentPassword: string, newPassword: string) => Promise<void>;
   wishlist: string[];
   toggleWishlist: (productId: string) => Promise<void>;
@@ -60,6 +73,14 @@ function friendlyAuthError(err: unknown): string {
       return 'Too many attempts. Please wait a moment before trying again.';
     case 'auth/requires-recent-login':
       return 'Please re-enter your current password to update your password.';
+    case 'auth/popup-closed-by-user':
+      return 'Google sign-in was closed before completing.';
+    case 'auth/popup-blocked':
+      return 'Popup was blocked by your browser. Please allow popups and try again.';
+    case 'auth/account-exists-with-different-credential':
+      return 'An account already exists with this email using another sign-in method.';
+    case 'auth/operation-not-allowed':
+      return 'Google Sign-In is not enabled in Firebase Authentication yet.';
     default:
       return msg || 'Authentication failed. Please try again.';
   }
@@ -69,6 +90,10 @@ function parseRole(raw: unknown): UserRole {
   if (raw === 'admin') return 'admin';
   if (raw === 'staff') return 'staff';
   return 'customer';
+}
+
+function parseAuthProvider(raw: unknown): AuthProviderType {
+  return raw === 'google' ? 'google' : 'password';
 }
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -93,18 +118,27 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const snap = await getDoc(doc(db, 'users', uid));
     if (!snap.exists()) return null;
     const data = snap.data();
+    const addresses = Array.isArray(data.addresses) ? (data.addresses as ShippingAddress[]) : [];
+    const defaultAddress =
+      data.defaultAddress && typeof data.defaultAddress === 'object'
+        ? (data.defaultAddress as ShippingAddress)
+        : addresses.find((a) => a.isDefault) || null;
+
     return {
       uid,
       name: String(data.name || ''),
       email: String(data.email || ''),
       phone: String(data.phone || ''),
       role: parseRole(data.role),
+      authProvider: parseAuthProvider(data.authProvider),
       active: data.active !== false,
       permissions:
         data.permissions && typeof data.permissions === 'object'
           ? (data.permissions as StaffPermissions)
           : {},
-      address: String(data.address || ''),
+      address: String(data.address || defaultAddress?.fullText || ''),
+      addresses,
+      defaultAddress,
       wishlist: Array.isArray(data.wishlist) ? data.wishlist.map(String) : [],
       createdAt: String(data.createdAt || ''),
       createdBy: data.createdBy ? String(data.createdBy) : undefined,
@@ -172,6 +206,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setProfile(null);
           throw new Error('Your account is deactivated.');
         }
+        // Sync authProvider safely without touching role/active/permissions
+        if (userProf.authProvider !== 'password') {
+          try {
+            await updateDoc(doc(db, 'users', cred.user.uid), { authProvider: 'password' });
+            userProf.authProvider = 'password';
+          } catch {
+            // non-blocking
+          }
+        }
         setUser(cred.user);
         setProfile(userProf);
         return userProf.role;
@@ -189,6 +232,66 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [loadUserProfile]
   );
 
+  const loginWithGoogle = useCallback(async (): Promise<UserRole> => {
+    try {
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: 'select_account' });
+      const cred = await signInWithPopup(auth, provider);
+      const userRef = doc(db, 'users', cred.user.uid);
+      const snap = await getDoc(userRef);
+
+      if (!snap.exists()) {
+        const newDoc = {
+          name: (cred.user.displayName || cred.user.email?.split('@')[0] || 'Customer').trim(),
+          email: (cred.user.email || '').trim(),
+          phone: (cred.user.phoneNumber || '').trim(),
+          role: 'customer' as const,
+          authProvider: 'google' as const,
+          active: true,
+          createdAt: new Date().toISOString(),
+          address: '',
+          addresses: [] as ShippingAddress[],
+          defaultAddress: null,
+          wishlist: localWishlist,
+        };
+        await setDoc(userRef, newDoc);
+        setUser(cred.user);
+        setProfile({ uid: cred.user.uid, ...newDoc });
+        return 'customer';
+      }
+
+      const userProf = await loadUserProfile(cred.user.uid);
+      if (!userProf) {
+        await signOut(auth);
+        throw new Error('Unable to load user profile.');
+      }
+      if (userProf.role === 'staff' && userProf.active === false) {
+        await signOut(auth);
+        setUser(null);
+        setProfile(null);
+        throw new Error('Your account is deactivated.');
+      }
+
+      if (userProf.authProvider !== 'google') {
+        try {
+          await updateDoc(userRef, { authProvider: 'google' });
+          userProf.authProvider = 'google';
+        } catch {
+          // non-blocking
+        }
+      }
+
+      setUser(cred.user);
+      setProfile(userProf);
+      return userProf.role;
+    } catch (err) {
+      if (err instanceof Error && err.message === 'Your account is deactivated.') {
+        throw err;
+      }
+      throw new Error(friendlyAuthError(err));
+    }
+  }, [loadUserProfile, localWishlist]);
+
   const signup = useCallback(
     async ({ name, email, phone, password }: { name: string; email: string; phone: string; password: string }) => {
       try {
@@ -198,9 +301,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           email: email.trim(),
           phone: phone.trim(),
           role: 'customer' as const,
+          authProvider: 'password' as const,
           active: true,
           createdAt: new Date().toISOString(),
           address: '',
+          addresses: [] as ShippingAddress[],
+          defaultAddress: null,
           wishlist: localWishlist,
         };
         await setDoc(doc(db, 'users', cred.user.uid), newDoc);
@@ -240,6 +346,87 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setProfile((prev) => (prev ? { ...prev, ...clean } : prev));
     },
     [user]
+  );
+
+  const saveCustomerAddress = useCallback(
+    async (addr: ShippingAddress): Promise<ShippingAddress> => {
+      if (!user || !profile) throw new Error('Please log in first.');
+      const existing = profile.addresses || [];
+      const existingIndex = existing.findIndex((a) => a.id === addr.id);
+      if (existingIndex === -1 && existing.length >= 5) {
+        throw new Error('You can save up to 5 shipping addresses. Please edit or remove an existing one.');
+      }
+
+      const shouldBeDefault = addr.isDefault || existing.length === 0 || (existingIndex !== -1 && existing[existingIndex].isDefault);
+      const savedItem: ShippingAddress = {
+        ...addr,
+        isDefault: shouldBeDefault,
+      };
+
+      let nextAddresses: ShippingAddress[];
+      if (existingIndex !== -1) {
+        nextAddresses = existing.map((a, idx) =>
+          idx === existingIndex ? savedItem : shouldBeDefault ? { ...a, isDefault: false } : a
+        );
+      } else {
+        const cleared = shouldBeDefault ? existing.map((a) => ({ ...a, isDefault: false })) : existing;
+        nextAddresses = [savedItem, ...cleared];
+      }
+
+      const nextDefault = nextAddresses.find((a) => a.isDefault) || nextAddresses[0] || null;
+      const patch = {
+        addresses: nextAddresses,
+        defaultAddress: nextDefault,
+        address: nextDefault ? nextDefault.fullText : profile.address,
+      };
+
+      // Never pass role/active/permissions from customer edits
+      await updateDoc(doc(db, 'users', user.uid), patch);
+      setProfile((prev) => (prev ? { ...prev, ...patch } : prev));
+      return savedItem;
+    },
+    [profile, user]
+  );
+
+  const setDefaultCustomerAddress = useCallback(
+    async (addressId: string) => {
+      if (!user || !profile) throw new Error('Please log in first.');
+      const existing = profile.addresses || [];
+      const nextAddresses = existing.map((a) => ({
+        ...a,
+        isDefault: a.id === addressId,
+      }));
+      const nextDefault = nextAddresses.find((a) => a.isDefault) || nextAddresses[0] || null;
+      const patch = {
+        addresses: nextAddresses,
+        defaultAddress: nextDefault,
+        address: nextDefault ? nextDefault.fullText : '',
+      };
+      await updateDoc(doc(db, 'users', user.uid), patch);
+      setProfile((prev) => (prev ? { ...prev, ...patch } : prev));
+    },
+    [profile, user]
+  );
+
+  const deleteCustomerAddress = useCallback(
+    async (addressId: string) => {
+      if (!user || !profile) throw new Error('Please log in first.');
+      const existing = profile.addresses || [];
+      const remaining = existing.filter((a) => a.id !== addressId);
+      let nextAddresses = remaining;
+      if (remaining.length > 0 && !remaining.some((a) => a.isDefault)) {
+        nextAddresses = remaining.map((a, idx) => ({ ...a, isDefault: idx === 0 }));
+      }
+      const nextDefault = nextAddresses.find((a) => a.isDefault) || nextAddresses[0] || null;
+      const patch = {
+        addresses: nextAddresses,
+        defaultAddress: nextDefault,
+        address: nextDefault ? nextDefault.fullText : '',
+      };
+      await updateDoc(doc(db, 'users', user.uid), patch);
+      setProfile((prev) => (prev ? { ...prev, ...patch } : prev));
+    },
+    [profile, user]
   );
 
   const changeUserPassword = useCallback(
@@ -324,10 +511,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         openAuthModal,
         closeAuthModal,
         login,
+        loginWithGoogle,
         signup,
         resetPassword,
         logout,
         updateAccountDetails,
+        saveCustomerAddress,
+        setDefaultCustomerAddress,
+        deleteCustomerAddress,
         changeUserPassword,
         wishlist,
         toggleWishlist,
@@ -344,3 +535,4 @@ export function useAuth() {
   if (!ctx) throw new Error('useAuth must be used within AuthProvider');
   return ctx;
 }
+

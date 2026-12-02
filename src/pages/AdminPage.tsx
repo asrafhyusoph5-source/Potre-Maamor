@@ -66,6 +66,7 @@ export const AdminPage: React.FC = () => {
   const [subscribers, setSubscribers] = useState<NewsletterSubscriber[]>([]);
   const [unassignedChatsCount, setUnassignedChatsCount] = useState(0);
   const [ordersInitialSearch, setOrdersInitialSearch] = useState('');
+  const [messagesInitialSearch, setMessagesInitialSearch] = useState('');
   const [loading, setLoading] = useState(true);
 
   const canReadOrders = isAdmin || canAccess('dashboard') || canAccess('orders') || canAccess('sales') || canAccess('reports') || canAccess('customers') || canAccess('messages');
@@ -184,12 +185,20 @@ export const AdminPage: React.FC = () => {
     if (next !== 'orders') {
       setOrdersInitialSearch('');
     }
+    if (next !== 'messages') {
+      setMessagesInitialSearch('');
+    }
     navigate(next === 'dashboard' ? '/admin' : `/admin/${next}`);
   };
 
   const handleNavigateOrdersForCustomer = (customerQuery: string) => {
     setOrdersInitialSearch(customerQuery);
     navigate('/admin/orders');
+  };
+
+  const handleNavigateMessagesForCustomer = (customerEmail: string) => {
+    setMessagesInitialSearch(customerEmail);
+    navigate('/admin/messages');
   };
 
   return (
@@ -253,7 +262,11 @@ export const AdminPage: React.FC = () => {
             <AdminReportsView orders={orders} customers={customers} />
           )}
           {requestedSection === 'customers' && (
-            <AdminCustomersView customers={customers} orders={orders} />
+            <AdminCustomersView
+              customers={customers}
+              orders={orders}
+              onNavigateMessagesForCustomer={handleNavigateMessagesForCustomer}
+            />
           )}
           {requestedSection === 'messages' && (
             <AdminInboxView
@@ -263,6 +276,7 @@ export const AdminPage: React.FC = () => {
               customers={customers}
               onRefresh={loadAdminRecords}
               onNavigateOrdersForCustomer={handleNavigateOrdersForCustomer}
+              initialSearch={messagesInitialSearch}
             />
           )}
           {requestedSection === 'staff' && isAdmin && (

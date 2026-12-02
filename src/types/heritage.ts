@@ -12,6 +12,7 @@ export type PageRoute =
   | 'account'
   | 'orders'
   | 'wishlist'
+  | 'checkout'
   | 'admin';
 
 export type ProductCategory =
@@ -187,15 +188,48 @@ export type StaffPermissionKey =
 
 export type StaffPermissions = Partial<Record<StaffPermissionKey, boolean>>;
 
+export type AuthProviderType = 'password' | 'google';
+
+export type AddressLabel = 'Home' | 'Work' | 'Other';
+
+export interface ShippingLocation {
+  lat: number;
+  lng: number;
+}
+
+export interface ShippingAddress {
+  id: string;
+  recipient: string;
+  phone: string;
+  country: string;
+  region: string;
+  province: string;
+  city: string;
+  barangay: string;
+  subdivision?: string;
+  street: string;
+  building: string;
+  postalCode: string;
+  landmark?: string;
+  label: AddressLabel;
+  lat: number;
+  lng: number;
+  fullText: string;
+  isDefault: boolean;
+}
+
 export interface UserProfile {
   uid: string;
   name: string;
   email: string;
   phone: string;
   role: UserRole;
+  authProvider?: AuthProviderType;
   active?: boolean;
   permissions?: StaffPermissions;
   address: string;
+  addresses?: ShippingAddress[];
+  defaultAddress?: ShippingAddress | null;
   wishlist: string[];
   createdAt: string;
   createdBy?: string;
@@ -227,7 +261,8 @@ export interface OrderRecord {
   customerName: string;
   email: string;
   phone: string;
-  shippingAddress: string;
+  shippingAddress: string | ShippingAddress;
+  shippingLocation?: ShippingLocation | null;
   items: OrderItem[];
   subtotal: number;
   discount?: number;
